@@ -106,6 +106,8 @@ Optional CLI flags:
 - `transcriber --settings` — open the Settings window on launch
 - `transcriber --debug` — enable verbose logging
 
+One copy runs at a time. Launching the app again brings the running copy's overlay back and exits, so a second copy cannot take the microphone or the hotkeys. A copy that crashes leaves a lock file behind, and the next launch clears it.
+
 ### Default Shortcuts
 
 All shortcuts can be customized or disabled under **Settings → Shortcuts**:

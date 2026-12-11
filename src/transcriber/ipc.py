@@ -24,7 +24,7 @@ from .config import _atomic_write_json, get_ipc_state_path
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_COMMANDS = frozenset({"toggle", "start", "stop", "cancel", "overlay", "status", "settings", "ping"})
+ALLOWED_COMMANDS = frozenset({"toggle", "start", "stop", "cancel", "overlay", "show", "status", "settings", "ping"})
 MAX_BODY_BYTES = 4096
 
 

@@ -275,8 +275,13 @@ def apply(root: Path | None = None) -> UpdateResult:
 
 
 def restart_command(delay_s: float = 1.5) -> list[str]:
-    """Command that waits for this process to exit, then starts a fresh copy."""
-    command = launch_command()
+    """Command that waits for this process to exit, then starts a fresh copy.
+
+    `--restarted` tells the new process to wait for the lock instead of exiting.
+    That flag is the only difference between a restart and a user who launched
+    the app a second time.
+    """
+    command = [*launch_command(), "--restarted"]
     if os.name == "nt":
         seconds = max(1, int(round(delay_s)))
         return ["cmd", "/c", f"timeout /t {seconds} /nobreak >nul & " + subprocess.list2cmdline(command)]

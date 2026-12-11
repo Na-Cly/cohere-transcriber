@@ -210,4 +210,4 @@ def test_restart_command_waits_then_launches(monkeypatch) -> None:
 
     assert command[0] == "/bin/sh"
     assert "sleep 2;" in command[2]
-    assert "exec /venv/bin/transcriber" in command[2]
+    assert "exec /venv/bin/transcriber --restarted" in command[2]

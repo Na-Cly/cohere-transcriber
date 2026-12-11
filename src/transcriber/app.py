@@ -29,6 +29,7 @@ from .permissions import (
 from .postprocess import PostProcessor
 from .replacements import TextReplacementEngine
 from .session import DictationSession, SessionState, TranscriptPreview
+from .single_instance import RESTART_GRACE_MS, InstanceLock, notify_running_instance
 from .ui.overlay import DictationOverlay
 from .ui.styles import APP_STYLESHEET
 from .ui.tray import TrayController
@@ -328,6 +329,8 @@ class TranscriberApplication:
             self._session.cancel()
         elif command == "overlay":
             self.toggle_overlay_visibility()
+        elif command == "show":
+            self.show_overlay()
         elif command == "settings":
             self.open_settings()
 
@@ -502,6 +505,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Enable verbose debug logging.",
     )
+    parser.add_argument(
+        "--restarted",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     ns = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -512,6 +520,23 @@ def main(argv: list[str] | None = None) -> int:
     qt_app = QApplication(sys.argv[:1])
     qt_app.setApplicationName("Cohere Transcriber")
     qt_app.setQuitOnLastWindowClosed(False)
+
+    instance_lock = InstanceLock()
+    # Only a restart waits for the lock. A second click by the user should wake
+    # the running copy at once instead of sitting still for five seconds.
+    grace_ms = RESTART_GRACE_MS if ns.restarted else 0
+    if not instance_lock.acquire(timeout_ms=grace_ms):
+        # This launch lost the race, so it wakes the running copy and stops.
+        # The wait above covers a restart, where the new copy starts before the
+        # old one has finished shutting down.
+        if not notify_running_instance(open_settings=ns.settings):
+            print(
+                "Cohere Transcriber is already running. Its overlay may be hidden. "
+                "Look for its icon in the menu bar or the system tray.",
+                file=sys.stderr,
+            )
+        return 0
+    qt_app.aboutToQuit.connect(instance_lock.release)
 
     controller = TranscriberApplication(
         preload_model=not ns.no_preload,

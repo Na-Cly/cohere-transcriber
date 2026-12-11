@@ -74,6 +74,11 @@ def _send(command: str, args: dict[str, Any], state_path: Path, timeout: float =
         ) from exc
 
 
+def send_command(command: str, args: dict[str, Any] | None = None, *, timeout: float = 3.0) -> dict[str, Any]:
+    """Send one command to the running app, resolving the state file first."""
+    return _send(command, args or {}, _resolve_ipc_state_path(), timeout=timeout)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="transcriber-ctl",
@@ -91,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("stop", help="Stop recording, transcribe, and type")
     sub.add_parser("cancel", help="Cancel active dictation without typing")
     sub.add_parser("overlay", help="Show or hide the floating dictation overlay")
+    sub.add_parser("show", help="Bring the floating overlay back without hiding it")
     sub.add_parser("status", help="Print current app state as JSON")
     sub.add_parser("settings", help="Open the Settings window")
     return parser
