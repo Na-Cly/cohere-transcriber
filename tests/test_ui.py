@@ -190,3 +190,58 @@ def test_create_shortcut_button_reports_a_failure(monkeypatch):
     assert "no Start Menu folder" in dialog._launcher_status.text()
     assert dialog._launcher_btn.isEnabled()
     dialog.close()
+
+
+def test_update_buttons_start_in_the_safe_state():
+    """Install and Restart are inert until a check finds something to install."""
+    _ensure_qapp()
+    from transcriber import __version__
+
+    dialog = SettingsDialog(AppSettings())
+
+    assert __version__ in dialog._version_label.text()
+    assert dialog._update_check_btn.isEnabled()
+    assert not dialog._update_install_btn.isEnabled()
+    assert dialog._update_restart_btn.isHidden()
+    dialog.close()
+
+
+def test_update_check_enables_the_install_button(monkeypatch):
+    """A reported update arms Download and Install; a clean tree leaves it dark."""
+    _ensure_qapp()
+    import transcriber.ui.settings_dialog as dialog_module
+    from transcriber.updater import STATE_AVAILABLE, STATE_CURRENT, UpdateStatus
+
+    dialog = SettingsDialog(AppSettings())
+
+    dialog._on_update_finished(
+        UpdateStatus(STATE_CURRENT, "Up to date with origin/main.", local_sha="abc1234")
+    )
+    assert not dialog._update_install_btn.isEnabled()
+    assert "abc1234" in dialog._version_label.text()
+
+    dialog._on_update_finished(
+        UpdateStatus(STATE_AVAILABLE, "2 new commit(s) on origin/main.", local_sha="abc1234")
+    )
+    assert dialog._update_install_btn.isEnabled()
+    assert "2 new commit" in dialog._update_status.text()
+    dialog.close()
+
+
+def test_update_result_offers_a_restart(monkeypatch):
+    """A finished pull shows the log and reveals Restart Now, without restarting anything."""
+    _ensure_qapp()
+    from transcriber.updater import UpdateResult
+
+    dialog = SettingsDialog(AppSettings())
+    restarted: list[bool] = []
+    dialog.restart_requested.connect(lambda: restarted.append(True))
+
+    dialog._on_update_finished(
+        UpdateResult(True, "Updated aaa1111 -> bbb2222 (3 file(s) changed). Restart to use it.", "a.py", True)
+    )
+
+    assert not dialog._update_restart_btn.isHidden()
+    assert "a.py" in dialog._update_log.toPlainText()
+    assert bool(restarted) is False  # only the button may emit, never the result handler
+    dialog.close()

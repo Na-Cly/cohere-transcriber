@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from ..audio import AudioRecorder, list_microphones
 from ..config import (
     SHORTCUT_DEFAULTS,
@@ -65,6 +66,14 @@ from ..postprocess import (
     get_preset,
 )
 from ..replacements import TextReplacementEngine, validate_rule
+from ..updater import (
+    STATE_AVAILABLE,
+    STATE_UNKNOWN,
+    UpdateResult,
+    UpdateStatus,
+    apply as apply_update,
+    check as check_for_update,
+)
 from .styles import APP_STYLESHEET
 
 
@@ -93,10 +102,17 @@ class _PostProcessProbe(QObject):
     finished = Signal(object)  # PostProcessResult
 
 
+class _UpdateProbe(QObject):
+    """Carries an update check or an update run back to the GUI thread."""
+
+    finished = Signal(object)  # UpdateStatus or UpdateResult
+
+
 class SettingsDialog(QDialog):
     """Multi-tab cross-platform configuration window."""
 
     settings_saved = Signal(object)  # emits AppSettings
+    restart_requested = Signal()  # the user asked to relaunch after an update
 
     def __init__(
         self,
@@ -120,6 +136,10 @@ class SettingsDialog(QDialog):
         self._probe_result = _PostProcessProbe(self)
         self._probe_result.finished.connect(self._on_probe_finished)
         self._probe_running = False
+        self._update_probe = _UpdateProbe(self)
+        self._update_probe.finished.connect(self._on_update_finished)
+        self._update_busy = False
+        self._update_ready = False
         self._level_timer = QTimer(self)
         self._level_timer.setInterval(50)
         self._level_timer.timeout.connect(self._refresh_mic_meter)
@@ -243,6 +263,46 @@ class SettingsDialog(QDialog):
         launcher_layout.addWidget(self._launcher_status)
         layout.addWidget(launcher_group)
 
+        updates_group = QGroupBox("Updates")
+        updates_layout = QVBoxLayout(updates_group)
+
+        updates_row = QHBoxLayout()
+        self._version_label = QLabel(f"Version {__version__}")
+        self._version_label.setObjectName("MutedLabel")
+        updates_row.addWidget(self._version_label)
+        updates_row.addStretch(1)
+
+        self._update_check_btn = QPushButton("Check for Updates")
+        self._update_check_btn.clicked.connect(self._check_for_updates)
+        updates_row.addWidget(self._update_check_btn)
+
+        self._update_install_btn = QPushButton("Download and Install")
+        self._update_install_btn.setEnabled(False)
+        self._update_install_btn.clicked.connect(self._install_update)
+        updates_row.addWidget(self._update_install_btn)
+
+        self._update_restart_btn = QPushButton("Restart Now")
+        self._update_restart_btn.setVisible(False)
+        self._update_restart_btn.clicked.connect(self.restart_requested.emit)
+        updates_row.addWidget(self._update_restart_btn)
+        updates_layout.addLayout(updates_row)
+
+        self._update_status = QLabel(
+            "Updates come from the git checkout this copy was installed from. "
+            "No terminal needed. Restart the app afterwards to use the new code."
+        )
+        self._update_status.setWordWrap(True)
+        self._update_status.setObjectName("MutedLabel")
+        updates_layout.addWidget(self._update_status)
+
+        self._update_log = QPlainTextEdit()
+        self._update_log.setReadOnly(True)
+        self._update_log.setMaximumHeight(130)
+        self._update_log.setVisible(False)
+        updates_layout.addWidget(self._update_log)
+
+        layout.addWidget(updates_group)
+
         layout.addStretch(1)
         return page
 
@@ -264,6 +324,76 @@ class SettingsDialog(QDialog):
 
         self._launcher_status.setText(f"Shortcut created: {path}")
         QMessageBox.information(self, "Application Shortcut", f"Shortcut created:\n{path}")
+
+    # -----------------------------------------------------------------------
+    # Updates (pull the git checkout this copy was installed from)
+    # -----------------------------------------------------------------------
+
+    def _begin_update(self, message: str) -> None:
+        self._update_busy = True
+        self._update_check_btn.setEnabled(False)
+        self._update_install_btn.setEnabled(False)
+        self._update_restart_btn.setVisible(False)
+        self._update_log.setVisible(False)
+        self._update_status.setText(message)
+
+    def _emit_update_result(self, result: object) -> None:
+        try:
+            self._update_probe.finished.emit(result)
+        except RuntimeError:
+            pass  # dialog closed while the request was in flight
+
+    def _check_for_updates(self) -> None:
+        """Fetch origin on a worker thread and count the commits behind it."""
+        if self._update_busy:
+            return
+        self._begin_update("Checking origin for new commits...")
+
+        def _worker() -> None:
+            try:
+                result: object = check_for_update()
+            except Exception as exc:  # noqa: BLE001 - report, never crash the worker
+                result = UpdateStatus(STATE_UNKNOWN, str(exc))
+            self._emit_update_result(result)
+
+        threading.Thread(target=_worker, name="transcriber-update-check", daemon=True).start()
+
+    def _install_update(self) -> None:
+        """Pull the checkout, reinstall when the metadata moved, offer a restart."""
+        if self._update_busy:
+            return
+        self._begin_update("Downloading and installing. Keep the app open until this finishes...")
+
+        def _worker() -> None:
+            try:
+                result: object = apply_update()
+            except Exception as exc:  # noqa: BLE001 - report, never crash the worker
+                result = UpdateResult(False, str(exc))
+            self._emit_update_result(result)
+
+        threading.Thread(target=_worker, name="transcriber-update-install", daemon=True).start()
+
+    def _on_update_finished(self, result: object | None) -> None:
+        self._update_busy = False
+        self._update_check_btn.setEnabled(True)
+
+        if isinstance(result, UpdateStatus):
+            if result.local_sha:
+                self._version_label.setText(f"Version {__version__} · {result.local_sha}")
+            self._update_status.setText(result.detail)
+            self._update_install_btn.setEnabled(result.state == STATE_AVAILABLE)
+            return
+
+        if isinstance(result, UpdateResult):
+            self._update_install_btn.setEnabled(False)
+            self._update_status.setText(result.detail)
+            if result.log:
+                self._update_log.setPlainText(result.log)
+                self._update_log.setVisible(True)
+            self._update_restart_btn.setVisible(result.restart_needed)
+            return
+
+        self._update_status.setText("The update stopped without an answer. Check the log and try again.")
 
     # -----------------------------------------------------------------------
     # Tab 2: Text Replacements (Manual Overrides)

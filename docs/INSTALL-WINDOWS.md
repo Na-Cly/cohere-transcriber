@@ -136,6 +136,10 @@ run the check again.
 
 `install-windows.bat` reuses the existing `.venv` folder, so it is fast.
 
+If you cloned with git instead of downloading the ZIP, skip both steps: open
+**Settings → Audio & Model → Updates** and click **Check for Updates**, then
+**Download and Install**, then **Restart Now**.
+
 ## Uninstall
 
 1. Delete the `cohere-transcriber-main` folder.

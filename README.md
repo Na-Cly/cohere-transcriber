@@ -141,6 +141,21 @@ its own launcher:
 
 After that the app starts from the desktop, with no terminal.
 
+## Updating
+
+Open **Settings**, then **Audio & Model**, and look at the **Updates** box.
+
+1. Click **Check for Updates**. It fetches from the repository you cloned and reports the commit count.
+2. Click **Download and Install** when new commits appear. It pulls the code, and reinstalls the package when `pyproject.toml` changed.
+3. Click **Restart Now**. A fresh copy starts, and this one closes.
+
+Nothing else is needed. The button only works for a clone (`pip install -e .`). A wheel install has no checkout, and the box says so.
+
+If the pull stops, the status line names the reason and the fix. The two usual ones:
+
+- **Uncommitted changes**: commit or stash them in the checkout, then try again.
+- **Git not installed**: install git from https://git-scm.com, then try again.
+
 ## OS Permissions
 
 - **macOS**:

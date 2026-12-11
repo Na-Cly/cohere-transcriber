@@ -32,6 +32,7 @@ from .session import DictationSession, SessionState, TranscriptPreview
 from .ui.overlay import DictationOverlay
 from .ui.styles import APP_STYLESHEET
 from .ui.tray import TrayController
+from .updater import spawn_restart
 
 if TYPE_CHECKING:
     from .ui.settings_dialog import SettingsDialog
@@ -388,6 +389,7 @@ class TranscriberApplication:
         )
         dialog.select_tab(tab_index)
         dialog.settings_saved.connect(self._on_settings_saved)
+        dialog.restart_requested.connect(self.restart)
         self._settings_dialog = dialog
         dialog.show()
         dialog.raise_()
@@ -457,6 +459,17 @@ class TranscriberApplication:
     def _on_error(self, message: str) -> None:
         self._overlay.set_state(SessionState.ERROR, message)
         self._tray.set_state(SessionState.ERROR, message)
+
+    def restart(self) -> None:
+        """Start a fresh copy after an update, then close this one."""
+        if not spawn_restart():
+            QMessageBox.warning(
+                self._overlay,
+                "Restart",
+                "The app could not start a new copy. Close it, then open it again to use the update.",
+            )
+            return
+        self.shutdown()
 
     def shutdown(self) -> None:
         self._hotkeys.clear()

@@ -155,6 +155,10 @@ On GNOME, right-click the Desktop copy and choose **Allow Launching**.
 2. Open a terminal in the new folder.
 3. Run `python3 -m venv .venv`, then the three `pip` lines from Step 4.
 
+If you cloned with git instead of downloading the ZIP, skip all three steps:
+open **Settings → Audio & Model → Updates** and click **Check for Updates**,
+then **Download and Install**, then **Restart Now**.
+
 ## Uninstall
 
 1. Delete the `cohere-transcriber-main` folder.
