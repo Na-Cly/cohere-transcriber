@@ -81,6 +81,16 @@ python scripts/verify_model.py
 It downloads if needed, prints the cache path and the resolved revision, loads the model, and
 transcribes a known English sample. `--offline` repeats the run with no network.
 
+To measure how fast text injection is on your machine:
+
+```bash
+python scripts/measure_injection.py --live
+```
+
+It opens a window, types a 300-character sample into it, and prints the injection call time, the
+delay before the first character, the delay before the last character, and whether the text
+arrived intact.
+
 ## Usage
 
 Launch the desktop app:

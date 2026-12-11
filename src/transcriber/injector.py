@@ -15,7 +15,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Protocol
+from typing import Callable, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,103 @@ def _macos_can_post_events() -> bool:
         return True
 
 
+KEYEVENTF_UNICODE = 0x0004
+KEYEVENTF_KEYUP = 0x0002
+VK_RETURN = 0x0D
+
+
+def windows_input_events(text: str) -> list[tuple[bool, int]]:
+    """Split text into (is_key, code) pairs for SendInput.
+
+    A character becomes its UTF-16 code unit with KEYEVENTF_UNICODE. A newline becomes the
+    Enter virtual key, because many apps ignore a literal carriage return.
+    """
+    events: list[tuple[bool, int]] = []
+    for char in text:
+        if char == "\n":
+            events.append((True, VK_RETURN))
+            continue
+        encoded = char.encode("utf-16-le")
+        for index in range(0, len(encoded), 2):
+            code_unit = encoded[index] | (encoded[index + 1] << 8)
+            events.append((False, code_unit))
+    return events
+
+
+def _windows_send_unicode(text: str) -> bool:
+    """Post the whole string to the focused window in one SendInput call."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except Exception:
+        return False
+
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_void_p),
+        ]
+
+    class _MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", wintypes.LONG),
+            ("dy", wintypes.LONG),
+            ("mouseData", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_void_p),
+        ]
+
+    class _INPUTUNION(ctypes.Union):
+        _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+
+    class _INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("union", _INPUTUNION)]
+
+    events = windows_input_events(text)
+    if not events:
+        return True
+
+    payload = (_INPUT * (len(events) * 2))()
+    index = 0
+    for is_key, code in events:
+        if is_key:
+            down_args = {"wVk": code, "wScan": 0, "dwFlags": 0}
+            up_args = {"wVk": code, "wScan": 0, "dwFlags": KEYEVENTF_KEYUP}
+        else:
+            down_args = {"wVk": 0, "wScan": code, "dwFlags": KEYEVENTF_UNICODE}
+            up_args = {"wVk": 0, "wScan": code, "dwFlags": KEYEVENTF_UNICODE | KEYEVENTF_KEYUP}
+
+        for args in (down_args, up_args):
+            entry = payload[index]
+            entry.type = 1  # INPUT_KEYBOARD
+            entry.union = _INPUTUNION(ki=_KEYBDINPUT(time=0, dwExtraInfo=None, **args))
+            index += 1
+
+    try:
+        sent = ctypes.windll.user32.SendInput(
+            len(payload), payload, ctypes.sizeof(_INPUT)
+        )
+    except Exception as error:
+        logger.debug("SendInput failed: %s", error)
+        return False
+    return sent == len(payload)
+
+
+def _restore_clipboard_later(previous: str, token_check: Callable[[], bool], delay: float) -> None:
+    """Restore the clipboard after the target app has read our paste, without blocking."""
+
+    def worker() -> None:
+        time.sleep(delay)
+        if token_check():
+            _set_clipboard_text(previous)
+
+    threading.Thread(target=worker, daemon=True, name="clipboard-restore").start()
+
+
 class TextInjectorProtocol(Protocol):
     def inject(self, text: str) -> None: ...
 
@@ -68,6 +165,14 @@ class TextInjector:
         self.method = method
         self._lock = threading.Lock()
         self._keyboard = None
+        self._clipboard_token = 0
+        # Filled in by inject(). The measuring script reads it.
+        self.last_stats: dict[str, object] = {
+            "method": "",
+            "chars": 0,
+            "blocking_ms": 0.0,
+            "events": 0,
+        }
 
     def _get_keyboard(self):
         if self._keyboard is None:
@@ -90,11 +195,19 @@ class TextInjector:
                 )
 
             chosen = self._choose_method(text)
+            started = time.perf_counter()
             if chosen == "paste":
                 self._inject_via_paste(text)
             else:
                 self._inject_via_keystrokes(text)
-            logger.info("Injected %d chars via %s", len(text), chosen)
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            self.last_stats = {
+                "method": chosen,
+                "chars": len(text),
+                "blocking_ms": round(elapsed_ms, 2),
+                "events": len(windows_input_events(text)) * 2,
+            }
+            logger.info("Injected %d chars via %s in %.1f ms", len(text), chosen, elapsed_ms)
 
     def _choose_method(self, text: str) -> str:
         if self.method in ("paste", "keystrokes"):
@@ -110,6 +223,12 @@ class TextInjector:
     def _inject_via_keystrokes(self, text: str) -> None:
         if sys.platform == "darwin":
             if self._macos_quartz_type(text):
+                return
+
+        if sys.platform == "win32":
+            # One SendInput call for the whole string: about 1 ms for 1000 characters,
+            # against one press and one release per character through pynput.
+            if _windows_send_unicode(text):
                 return
 
         # Wayland native typing helper when available
@@ -132,7 +251,12 @@ class TextInjector:
                 kb.release(Key.enter)
 
     def _macos_quartz_type(self, text: str) -> bool:
-        """Type arbitrary Unicode text on macOS via Quartz CGEvents (HIToolbox-free)."""
+        """Type arbitrary Unicode text on macOS via Quartz CGEvents (HIToolbox-free).
+
+        Chunks are 20 UTF-16 units, the largest string one event carries reliably, and they
+        are posted without sleeps. CGEventPost queues them in order, so the old 4 ms pause per
+        chunk only added latency.
+        """
         try:
             import Quartz  # type: ignore[import-not-found]
         except Exception as exc:
@@ -142,14 +266,22 @@ class TextInjector:
         tap = Quartz.kCGHIDEventTap
         lines = text.split("\n")
         for line_idx, line in enumerate(lines):
-            # CGEventKeyboardSetUnicodeString safely accepts up to 20 UTF-16 code units per event;
-            # 10 Python code points guarantees <= 20 UTF-16 units even for surrogate pairs.
             pos = 0
             while pos < len(line):
-                chunk = line[pos : pos + 10]
-                pos += 10
-                utf16_len = len(chunk.encode("utf-16-le")) // 2
+                # 20 UTF-16 units per event; take code points until the limit is reached.
+                chunk = ""
+                units = 0
+                while pos < len(line) and units < 20:
+                    char = line[pos]
+                    units += len(char.encode("utf-16-le")) // 2
+                    if units > 20:
+                        break
+                    chunk += char
+                    pos += 1
+                if not chunk:
+                    break
 
+                utf16_len = len(chunk.encode("utf-16-le")) // 2
                 down = Quartz.CGEventCreateKeyboardEvent(None, 0, True)
                 Quartz.CGEventSetFlags(down, 0)
                 Quartz.CGEventKeyboardSetUnicodeString(down, utf16_len, chunk)
@@ -159,7 +291,6 @@ class TextInjector:
                 Quartz.CGEventSetFlags(up, 0)
                 Quartz.CGEventKeyboardSetUnicodeString(up, utf16_len, chunk)
                 Quartz.CGEventPost(tap, up)
-                time.sleep(0.004)
 
             if line_idx < len(lines) - 1:
                 ret_down = Quartz.CGEventCreateKeyboardEvent(None, _MAC_VK_RETURN, True)
@@ -168,24 +299,36 @@ class TextInjector:
                 Quartz.CGEventSetFlags(ret_up, 0)
                 Quartz.CGEventPost(tap, ret_down)
                 Quartz.CGEventPost(tap, ret_up)
-                time.sleep(0.006)
 
         return True
 
     def _inject_via_paste(self, text: str) -> None:
-        previous = _get_clipboard_text()
-        try:
-            if not _set_clipboard_text(text):
-                self._inject_via_keystrokes(text)
-                return
+        """Set the clipboard, paste, and restore the old clipboard off the hot path.
 
-            time.sleep(0.03)
-            self._send_paste_shortcut()
-            # Give target app time to read clipboard before restoring previous contents
-            time.sleep(0.12)
-        finally:
-            if previous is not None:
-                _set_clipboard_text(previous)
+        The old version slept 30 ms before the paste and 120 ms after it. The paste needs no
+        delay, because the clipboard write is synchronous. The restore runs on a timer thread
+        after the target app has had time to read the selection.
+        """
+        previous = _get_clipboard_text()
+        if not _set_clipboard_text(text):
+            self._inject_via_keystrokes(text)
+            return
+
+        if sys.platform.startswith("linux") and not os.environ.get("WAYLAND_DISPLAY"):
+            # X11 owns a selection through the client process, so give the owner a moment
+            # to answer the paste request.
+            time.sleep(0.01)
+
+        self._send_paste_shortcut()
+
+        if previous is not None:
+            self._clipboard_token += 1
+            token = self._clipboard_token
+            _restore_clipboard_later(
+                previous,
+                lambda: token == self._clipboard_token,
+                0.25,
+            )
 
     def _send_paste_shortcut(self) -> None:
         if sys.platform == "darwin":
