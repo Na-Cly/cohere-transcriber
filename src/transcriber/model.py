@@ -1,4 +1,9 @@
-"""CohereLabs/cohere-transcribe-2.0-nano inference engine via Hugging Face Transformers."""
+"""Cohere Transcribe 2 inference engine via Hugging Face Transformers.
+
+Which checkpoint loads is decided by ``model_id`` (see ``models.py``): the 450M
+Nano default, the full 2B model, or any compatible Hugging Face id typed in by
+the user. The architectures are identical, so nothing below is size-specific.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +12,7 @@ import threading
 from typing import TYPE_CHECKING, Callable, Protocol
 
 from . import DEFAULT_MODEL_ID
+from .models import model_label, repo_id_for
 
 if TYPE_CHECKING:
     import numpy as np
@@ -37,7 +43,7 @@ class TranscriptionBackend(Protocol):
 
 
 class CohereTranscribeEngine:
-    """Thread-safe wrapper around CohereLabs/cohere-transcribe-2.0-nano."""
+    """Thread-safe wrapper around a Cohere Transcribe 2 checkpoint."""
 
     def __init__(self, model_id: str = DEFAULT_MODEL_ID, device: str = "auto") -> None:
         self.model_id = model_id
@@ -77,8 +83,8 @@ class CohereTranscribeEngine:
         if device == "cuda":
             dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
         elif device == "mps":
-            # Native weight format for cohere-transcribe-2.0-nano is BF16; avoids
-            # casting all 450M params to FP16 on load while running natively on Apple Silicon.
+            # Both Cohere Transcribe 2 checkpoints ship BF16 weights; keeping that dtype
+            # avoids casting 450M (Nano) or 2B (full) params to FP16 on Apple Silicon.
             dtype = torch.bfloat16
         else:
             dtype = torch.float32
@@ -97,8 +103,11 @@ class CohereTranscribeEngine:
             if self.is_loaded:
                 return
 
+            label = model_label(self.model_id)
+            repo_id = repo_id_for(self.model_id)
+
             if progress_callback:
-                progress_callback("Loading Cohere Transcribe 2 Nano...")
+                progress_callback(f"Loading {label}...")
 
             from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
             from transformers.utils import logging as hf_logging
@@ -109,7 +118,7 @@ class CohereTranscribeEngine:
 
             if progress_callback:
                 progress_callback("Loading processor...")
-            processor = self._from_pretrained_cache_first(AutoProcessor, self.model_id)
+            processor = self._from_pretrained_cache_first(AutoProcessor, repo_id)
 
             if progress_callback:
                 progress_callback(f"Loading model on {device}...")
@@ -124,7 +133,7 @@ class CohereTranscribeEngine:
             try:
                 model = self._from_pretrained_cache_first(
                     AutoModelForSpeechSeq2Seq,
-                    self.model_id,
+                    repo_id,
                     **model_kwargs,
                 )
             except Exception:
@@ -133,14 +142,14 @@ class CohereTranscribeEngine:
                 try:
                     model = self._from_pretrained_cache_first(
                         AutoModelForSpeechSeq2Seq,
-                        self.model_id,
+                        repo_id,
                         dtype=dtype,
                         **fallback_kwargs,
                     )
                 except TypeError:
                     model = self._from_pretrained_cache_first(
                         AutoModelForSpeechSeq2Seq,
-                        self.model_id,
+                        repo_id,
                         torch_dtype=dtype,
                         **fallback_kwargs,
                     )
@@ -151,7 +160,7 @@ class CohereTranscribeEngine:
             self._processor = processor
             self._model = model
             self._device_label = f"{device} ({str(dtype).replace('torch.', '')})"
-            logger.info("Loaded %s on %s", self.model_id, self._device_label)
+            logger.info("Loaded %s (%s) on %s", label, repo_id, self._device_label)
 
             # Compile Metal/CUDA kernels on a tiny silent buffer so the first spoken
             # word in Live Mode decodes immediately (~200 ms instead of ~2.5 s).

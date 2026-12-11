@@ -7,7 +7,7 @@ You need:
 
 - A desktop session. The app draws a floating bar on the screen and cannot run from ssh.
 - Python 3.11 or newer. Ubuntu 24.04 and Debian 12 have it.
-- 6 GB of free disk space
+- 6 GB of free disk space (11 GB if you pick the full 2B model)
 - An internet connection. The first start downloads the model once.
 
 Check your Python first:
@@ -118,7 +118,8 @@ run the check again.
 transcriber
 ```
 
-A small floating bar appears. The first start downloads 912 MB of model weights. Wait for the word
+A small floating bar appears. The first start downloads 0.9 GB of model weights (Nano; 4.3 GB for the
+full model, which you can pick later in Settings). Wait for the word
 **Ready**.
 
 Press **Ctrl+Alt+Space**, say one sentence, and press it again. Your words appear in the
@@ -164,7 +165,8 @@ then **Download and Install**, then **Restart Now**.
 1. Delete the `cohere-transcriber-main` folder.
 2. Optional: delete `~/.config/cohere-transcriber` to remove your settings and your replacement
    list.
-3. Optional: delete `~/.cache/huggingface` to remove the 912 MB model.
+3. Optional: delete `~/.cache/huggingface` to remove the downloaded model (0.9 GB, or 4.3 GB with the
+   full model).
 
 ## If something goes wrong
 

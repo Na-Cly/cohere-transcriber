@@ -116,3 +116,30 @@ def test_a_settings_file_without_the_timeout_key_gets_the_default(tmp_path: Path
     cfg_path.write_text('{"language": "en"}', encoding="utf-8")
 
     assert load_settings(path=cfg_path).overlay_text_timeout_s == 8.0
+
+
+def test_model_id_round_trips_between_machines(tmp_path: Path):
+    """Each machine keeps its own choice: the studio's full model, the laptop's Nano."""
+    studio = tmp_path / "studio" / "settings.json"
+    laptop = tmp_path / "laptop" / "settings.json"
+
+    full = AppSettings(model_id="CohereLabs/cohere-transcribe-2.0")
+    save_settings(full, path=studio)
+    save_settings(AppSettings(), path=laptop)
+
+    assert load_settings(path=studio).model_id == "CohereLabs/cohere-transcribe-2.0"
+    assert load_settings(path=laptop).model_id == "CohereLabs/cohere-transcribe-2.0-nano"
+
+
+def test_empty_model_id_falls_back_to_the_default():
+    settings = AppSettings(model_id="   ")
+    settings.validate()
+    assert settings.model_id == "CohereLabs/cohere-transcribe-2.0-nano"
+
+    restored = AppSettings.from_dict({"model_id": ""})
+    assert restored.model_id == "CohereLabs/cohere-transcribe-2.0-nano"
+
+
+def test_unknown_model_id_is_kept_so_a_custom_checkpoint_loads():
+    settings = AppSettings.from_dict({"model_id": "someone/cohere-transcribe-2.0-ft"})
+    assert settings.model_id == "someone/cohere-transcribe-2.0-ft"

@@ -17,6 +17,7 @@ from .hotkeys import GlobalHotkeyManager
 from .injector import AccessibilityPermissionError, TextInjector
 from .ipc import LocalIPCServer
 from .model import CohereTranscribeEngine
+from .models import model_label
 from .permissions import (
     PermissionReport,
     PermissionStatus,
@@ -81,8 +82,17 @@ class _MainThreadInjector:
 class TranscriberApplication:
     """Coordinates GUI, overlay hotkeys, tray, IPC server, permissions, model, and dictation session."""
 
-    def __init__(self, *, preload_model: bool = True, open_settings_on_start: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        preload_model: bool = True,
+        open_settings_on_start: bool = False,
+        model_override: str | None = None,
+    ) -> None:
         self._settings: AppSettings = load_settings()
+        if model_override:
+            # A one-off choice for this launch; Settings still holds the saved model.
+            self._settings.model_id = model_override.strip()
         self._preload_model = preload_model
         self._open_settings_on_start = open_settings_on_start
 
@@ -215,7 +225,7 @@ class TranscriberApplication:
             try:
                 self._bridge.state_changed.emit(
                     SessionState.LOADING_MODEL,
-                    "Loading Cohere Transcribe 2 Nano...",
+                    f"Loading {model_label(self._settings.model_id)}...",
                 )
                 self._model.load(
                     progress_callback=lambda msg: self._bridge.state_changed.emit(
@@ -421,7 +431,10 @@ class TranscriberApplication:
         if reload_needed:
             def _reload() -> None:
                 try:
-                    self._bridge.state_changed.emit(SessionState.LOADING_MODEL, "Reloading model...")
+                    self._bridge.state_changed.emit(
+                        SessionState.LOADING_MODEL,
+                        f"Reloading {model_label(self._settings.model_id)}...",
+                    )
                     self._model.reload(
                         self._settings.model_id,
                         self._settings.device,
@@ -490,12 +503,24 @@ class TranscriberApplication:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="transcriber",
-        description="Cohere Transcribe 2 Nano cross-platform dictation app with text replacement overlay.",
+        description=(
+            "Cross-platform dictation app powered by Cohere Transcribe 2 "
+            "(Nano by default, full 2B model selectable)."
+        ),
     )
     parser.add_argument(
         "--no-preload",
         action="store_true",
-        help="Defer loading CohereLabs/cohere-transcribe-2.0-nano until first dictation toggle.",
+        help="Defer loading the speech model until the first dictation toggle.",
+    )
+    parser.add_argument(
+        "--model",
+        metavar="ID",
+        default=None,
+        help=(
+            "Speech model for this launch: nano, full, or any Cohere Transcribe 2 "
+            "Hugging Face id. Settings are left alone."
+        ),
     )
     parser.add_argument(
         "--settings",
@@ -543,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
     controller = TranscriberApplication(
         preload_model=not ns.no_preload,
         open_settings_on_start=ns.settings,
+        model_override=ns.model,
     )
 
     signal.signal(signal.SIGINT, lambda *_: controller.shutdown())
