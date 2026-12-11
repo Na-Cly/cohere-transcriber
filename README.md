@@ -13,33 +13,59 @@ Speak naturally, toggle off, and your words are transcribed locally, passed thro
 - **Hide to Menu Bar / System Tray**: Hide the overlay with a shortcut (`Option+Shift+H` / `Alt+Shift+H`) or the `–` button while keeping an always-visible pulsing status icon in your menu bar / system tray.
 - **Cross-Platform Settings & Permission Checks**: Microphone selector with live input level meter, automatic first-run microphone permission prompting on macOS/Windows/Linux, and macOS Accessibility permission guidance.
 
-## Requirements
+## Install
 
-- Python **3.11+** (3.12 recommended)
-- [`uv`](https://docs.astral.sh/uv/) (recommended) or `pip`
-- ~1 GB disk space for the cached `CohereLabs/cohere-transcribe-2.0-nano` weights (downloaded automatically on first run from Hugging Face)
+Pick your operating system. Each guide assumes no experience, takes about 10 minutes, and ends with
+a check that proves the install works.
 
-## Installation
+| Operating system | Guide |
+| --- | --- |
+| Windows 10 or 11 | [Install on Windows](docs/INSTALL-WINDOWS.md) |
+| macOS 13 or newer | [Install on macOS](docs/INSTALL-MACOS.md) |
+| Ubuntu 24.04, Debian 12, or newer | [Install on Linux](docs/INSTALL-LINUX.md) |
 
-### Using `uv` (Recommended)
+You need on every system:
+
+- Python 3.11 or newer
+- 6 GB of free disk space
+- An internet connection. The first start downloads 912 MB of model weights, once.
+
+Windows has a one-click installer after you download the folder. Double-click
+`scripts\install-windows.bat`. It finds Python, creates the environment, installs everything,
+checks every dependency, and offers to start the app. A failed step prints the reason and the fix.
+
+### Short version for experienced users
+
+```bash
+git clone https://github.com/Na-Cly/cohere-transcriber.git
+cd cohere-transcriber
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+python -m pip install -e .
+python scripts/check_install.py
+transcriber
+```
+
+On Windows, run `py -3.12 -m venv .venv`, then `.venv\Scripts\activate`, then the same `pip` lines,
+then `.venv\Scripts\transcriber.exe`.
+
+### Using uv
 
 ```bash
 uv venv --python=3.12
-source .venv/bin/activate        # macOS / Linux
-# .venv\Scripts\activate         # Windows
-
+source .venv/bin/activate
 uv pip install -e .
 ```
 
-### Using `pip`
+### Check the install
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate        # macOS / Linux
-# .venv\Scripts\activate         # Windows
-
-pip install -e .
+python scripts/check_install.py
 ```
+
+One line per dependency. A failed line prints the exact `pip` command that fixes it. Run it after
+any change to the environment, and after a failed start.
 
 ## Usage
 
@@ -82,19 +108,31 @@ transcriber-ctl settings  # Open Settings window
 ## OS Permissions
 
 - **macOS**:
-  - **Microphone**: Requested automatically when needed.
-  - **Accessibility**: Required by macOS to type/paste into other applications (**System Settings → Privacy & Security → Accessibility**). If not yet enabled, transcribed text is copied to your clipboard as a fallback.
+  - **Microphone**: Requested automatically when needed. Grant it to the terminal app you start the
+    app from.
+  - **Accessibility**: Required by macOS to type/paste into other applications (**System Settings →
+    Privacy & Security → Accessibility**). If not yet enabled, transcribed text is copied to your
+    clipboard as a fallback.
 - **Windows**:
-  - Ensure **Settings → Privacy & security → Microphone → Let desktop apps access your microphone** is enabled.
+  - Ensure **Settings → Privacy & security → Microphone → Let desktop apps access your microphone**
+    is enabled.
 - **Linux**:
-  - Requires a working PipeWire / PulseAudio / ALSA input device. On Wayland, installing `wtype` and `wl-clipboard` provides native typing/clipboard support.
+  - Requires a working PipeWire / PulseAudio / ALSA input device. On Wayland, installing `wtype` and
+    `wl-clipboard` provides native typing/clipboard support.
+
+Each install guide lists the exact click path for its system:
+[Windows](docs/INSTALL-WINDOWS.md) · [macOS](docs/INSTALL-MACOS.md) ·
+[Linux](docs/INSTALL-LINUX.md).
 
 ## Development & Tests
 
 ```bash
-uv pip install -e ".[dev]"
+python -m pip install -e ".[dev]"
 pytest -v
 ```
+
+`pytest-qt` drives the UI tests. They need a display; use `xvfb-run -a pytest -v` on a headless
+machine.
 
 ## License
 

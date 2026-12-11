@@ -1,0 +1,169 @@
+# Install on Linux
+
+This guide installs Cohere Transcriber on Ubuntu 24.04, Debian 12, or a newer release of either. It
+takes about 10 minutes. You do not need programming experience.
+
+You need:
+
+- A desktop session. The app draws a floating bar on the screen and cannot run from ssh.
+- Python 3.11 or newer. Ubuntu 24.04 and Debian 12 have it.
+- 6 GB of free disk space
+- An internet connection. The first start downloads the model once.
+
+Check your Python first:
+
+```
+python3 --version
+```
+
+You must see 3.11 or newer. On Ubuntu 22.04 you see 3.10, which is too old. Install Ubuntu 24.04
+instead, or add a newer Python yourself.
+
+## Step 1: Install the system packages
+
+Open a terminal and run:
+
+```
+sudo apt update
+sudo apt install -y python3-venv libportaudio2 libxcb-cursor0 libxkbcommon-x11-0 libgl1
+```
+
+Type your password when asked. What each package does:
+
+- `python3-venv` creates the app environment. The install fails without it.
+- `libportaudio2` opens the microphone.
+- `libxcb-cursor0`, `libxkbcommon-x11-0`, `libgl1` are needed by the window toolkit. Without them
+  the app stops with `Could not load the Qt platform plugin "xcb"`.
+
+Optional, per session type:
+
+| Session | Package | Why |
+| --- | --- | --- |
+| X11 | `sudo apt install xdotool` | More reliable typing into other windows |
+| Wayland | `sudo apt install wtype wl-clipboard` | Native typing and clipboard |
+
+Other distributions:
+
+| Distribution | Command |
+| --- | --- |
+| Fedora | `sudo dnf install python3-devel portaudio libxcb libxkbcommon-x11 mesa-libGL` |
+| Arch | `sudo pacman -S python portaudio libxcb libxkbcommon-x11 mesa` |
+
+## Step 2: Download the app
+
+Option A, no git needed:
+
+1. Open https://github.com/Na-Cly/cohere-transcriber
+2. Click the green **Code** button, then **Download ZIP**.
+3. Extract it: right-click the file, then **Extract Here**.
+
+Option B, with git:
+
+```
+git clone https://github.com/Na-Cly/cohere-transcriber.git
+```
+
+## Step 3: Open a terminal in the project folder
+
+Right-click inside the `cohere-transcriber-main` folder and choose **Open in Terminal**.
+
+Check that you are in the right place:
+
+```
+ls
+```
+
+You must see `README.md`, `pyproject.toml`, `src`, and `tests`.
+
+## Step 4: Install the app
+
+Copy these four lines together, paste them into the terminal, and press Enter:
+
+```
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+```
+
+The download can take 5 to 20 minutes. Text scrolls the whole time. This is normal.
+
+Your prompt now starts with `(.venv)`. That shows the app environment is active. Every later
+command needs that prefix. If you open a new terminal, run `source .venv/bin/activate` again.
+
+On a machine with an NVIDIA card, install the CUDA build instead of the default build. It is larger
+but faster:
+
+```
+python -m pip install torch --index-url https://download.pytorch.org/whl/cu124
+python -m pip install -e .
+```
+
+## Step 5: Check the install
+
+```
+python scripts/check_install.py
+```
+
+Every line must start with `[ ok ]`. A failed line prints a `fix:` command. Run that command and
+run the check again.
+
+## Step 6: Start the app
+
+```
+transcriber
+```
+
+A small floating bar appears. The first start downloads 912 MB of model weights. Wait for the word
+**Ready**.
+
+Press **Alt+Space**, say one sentence, and press **Alt+Space** again. Your words appear in the
+window that had focus.
+
+Start the app with `transcriber` every time, after you activate the environment with
+`source .venv/bin/activate`.
+
+## Wayland
+
+On Wayland the app cannot type into other windows by itself. Install the two helpers from Step 1,
+then use one of these:
+
+- Press the shortcut as usual. The app uses `wtype` to type.
+- Set the output to clipboard in **Settings**, then paste with **Ctrl+V**.
+
+Some compositors block global shortcuts. In that case run the app with a terminal command instead:
+
+```
+transcriber-ctl toggle
+```
+
+## Update the app later
+
+1. Download the new ZIP and extract it.
+2. Open a terminal in the new folder.
+3. Run `python3 -m venv .venv`, then the three `pip` lines from Step 4.
+
+## Uninstall
+
+1. Delete the `cohere-transcriber-main` folder.
+2. Optional: delete `~/.config/cohere-transcriber` to remove your settings and your replacement
+   list.
+3. Optional: delete `~/.cache/huggingface` to remove the 912 MB model.
+
+## If something goes wrong
+
+| Message | What it means | Fix |
+| --- | --- | --- |
+| `python3: command not found` | Python is not installed | `sudo apt install python3` |
+| `ensurepip is not available` | The venv package is missing | `sudo apt install python3-venv` |
+| `ERROR: Could not find a version that satisfies the requirement` | Python is older than 3.11 | Install Ubuntu 24.04 or Debian 12 |
+| `Could not load the Qt platform plugin "xcb"` | Qt libraries are missing | `sudo apt install libxcb-cursor0 libxkbcommon-x11-0 libgl1` |
+| `qt.qpa.plugin: could not connect to display` | No desktop session | Start the app from a desktop terminal, not from ssh |
+| `No module named sounddevice` after a working install | The environment is not active | Run `source .venv/bin/activate` first |
+| PortAudio error or no input device | PortAudio is missing | `sudo apt install libportaudio2` |
+| `command not found: transcriber` | The environment is not active | Run `source .venv/bin/activate` first |
+| Download stops at `reconstructing file` and 0% | The Hugging Face Xet backend stalls | Run `export HF_HUB_DISABLE_XET=1` and start again |
+| No text appears on Wayland | Wayland blocks synthetic typing | `sudo apt install wtype`, or use clipboard output |
+| Nothing is typed into a window | X11 typing failed | `sudo apt install xdotool`, then restart the app |
+
+Still stuck? Run `python scripts/check_install.py` in the project folder and copy the whole output.
