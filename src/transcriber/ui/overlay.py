@@ -101,6 +101,12 @@ class DictationOverlay(QWidget):
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._on_tick)
 
+        # Clears the finished transcript after a delay. 0 means "keep it".
+        self._text_timeout_ms = 0
+        self._text_timer = QTimer(self)
+        self._text_timer.setSingleShot(True)
+        self._text_timer.timeout.connect(self.clear_transcript_text)
+
         self._build_ui()
         self.set_state(SessionState.IDLE, "Ready")
 
@@ -335,6 +341,33 @@ class DictationOverlay(QWidget):
             self._override_label.setVisible(False)
         self._ai_label.setVisible(bool(getattr(preview, "ai_cleaned", False)))
         self.adjustSize()
+
+        if preview.text and self._text_timeout_ms > 0:
+            self._text_timer.start(self._text_timeout_ms)
+
+    def set_text_timeout(self, seconds: float) -> None:
+        """Clear the transcript after this many seconds. 0 keeps it until the next one."""
+        self._text_timeout_ms = max(0, int(round(float(seconds) * 1000)))
+        if self._text_timeout_ms == 0:
+            self._text_timer.stop()
+            return
+        # A transcript already on screen gets the full new delay, not a cut one.
+        if not self._preview_label.isHidden():
+            self._text_timer.start(self._text_timeout_ms)
+
+    def clear_transcript_text(self) -> None:
+        """Drop the transcript and its badges, and return the status to Ready."""
+        self._text_timer.stop()
+        self._preview_label.clear()
+        self._preview_label.setVisible(False)
+        self._override_label.clear()
+        self._override_label.setVisible(False)
+        self._ai_label.setVisible(False)
+        if self._state is SessionState.IDLE:
+            # "Done" only describes the transcript that was just removed.
+            self.set_state(SessionState.IDLE, "Ready")
+        else:
+            self.adjustSize()
 
     def _on_tick(self) -> None:
         self._elapsed_seconds += 1

@@ -109,6 +109,7 @@ class TranscriberApplication:
 
         self._overlay = DictationOverlay()
         self._overlay.setWindowOpacity(self._settings.overlay_opacity)
+        self._overlay.set_text_timeout(self._settings.overlay_text_timeout_s)
         self._overlay.position_on_screen(self._settings.overlay_x, self._settings.overlay_y)
 
         self._hotkeys = GlobalHotkeyManager(parent=self._overlay)
@@ -407,6 +408,7 @@ class TranscriberApplication:
         save_settings(self._settings)
         self._session.update_settings(self._settings)
         self._overlay.setWindowOpacity(self._settings.overlay_opacity)
+        self._overlay.set_text_timeout(self._settings.overlay_text_timeout_s)
         self._apply_overlay_hotkeys()
 
         if self._settings.hide_overlay_when_idle and self._session.state == SessionState.IDLE:

@@ -60,6 +60,8 @@ SUPPORTED_LANGUAGES: dict[str, str] = {
 
 MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024  # 2 MB cap for imported rule files
 MAX_RULES = 2000
+# Longest the overlay may hold a transcript before it clears it, in seconds.
+MAX_TEXT_TIMEOUT_S = 600.0
 MAX_PATTERN_LENGTH = 256
 
 
@@ -133,6 +135,7 @@ class AppSettings:
     overlay_x: int | None = None
     overlay_y: int | None = None
     overlay_opacity: float = 0.94
+    overlay_text_timeout_s: float = 8.0  # 0 keeps the transcript until the next dictation
     hide_overlay_when_idle: bool = False
     mic_prompt_dismissed: bool = False
 
@@ -155,6 +158,11 @@ class AppSettings:
         if self.injection_method not in ("auto", "paste", "keystrokes"):
             self.injection_method = "auto"
         self.overlay_opacity = max(0.4, min(1.0, float(self.overlay_opacity)))
+        try:
+            timeout = float(self.overlay_text_timeout_s)
+        except (TypeError, ValueError):
+            timeout = 8.0
+        self.overlay_text_timeout_s = max(0.0, min(MAX_TEXT_TIMEOUT_S, timeout))
         if not (0 <= int(self.ipc_port) <= 65535):
             self.ipc_port = 0
         self.ipc_port = int(self.ipc_port)
@@ -205,6 +213,7 @@ class AppSettings:
             overlay_x=data.get("overlay_x") if isinstance(data.get("overlay_x"), int) else None,
             overlay_y=data.get("overlay_y") if isinstance(data.get("overlay_y"), int) else None,
             overlay_opacity=float(data.get("overlay_opacity", 0.94)),
+            overlay_text_timeout_s=float(data.get("overlay_text_timeout_s", 8.0)),
             hide_overlay_when_idle=bool(data.get("hide_overlay_when_idle", False)),
             mic_prompt_dismissed=bool(data.get("mic_prompt_dismissed", False)),
             ipc_port=int(data.get("ipc_port", 0)),

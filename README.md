@@ -108,6 +108,8 @@ Optional CLI flags:
 
 One copy runs at a time. Launching the app again brings the running copy's overlay back and exits, so a second copy cannot take the microphone or the hotkeys. A copy that crashes leaves a lock file behind, and the next launch clears it.
 
+The overlay clears the finished transcript after a delay. Set it under **Settings → Audio & Model → Clear Transcript After** (default 8 seconds). Set it to 0 to keep the transcript until the next dictation. When the transcript clears, the status line returns to **Ready**.
+
 ### Default Shortcuts
 
 All shortcuts can be customized or disabled under **Settings → Shortcuts**:

@@ -92,3 +92,27 @@ def test_import_export_rules_and_size_limit(tmp_path: Path):
     huge.write_bytes(b"a" * (2 * 1024 * 1024 + 10))
     with pytest.raises(ValueError, match="maximum allowed size"):
         import_rules(huge)
+
+
+def test_overlay_text_timeout_survives_a_round_trip(tmp_path: Path):
+    cfg_path = tmp_path / "settings.json"
+    save_settings(AppSettings(overlay_text_timeout_s=4.5), path=cfg_path)
+
+    assert load_settings(path=cfg_path).overlay_text_timeout_s == 4.5
+
+
+def test_overlay_text_timeout_is_clamped():
+    negative = AppSettings(overlay_text_timeout_s=-3)
+    negative.validate()
+    assert negative.overlay_text_timeout_s == 0.0
+
+    huge = AppSettings(overlay_text_timeout_s=99999)
+    huge.validate()
+    assert huge.overlay_text_timeout_s == 600.0
+
+
+def test_a_settings_file_without_the_timeout_key_gets_the_default(tmp_path: Path):
+    cfg_path = tmp_path / "settings.json"
+    cfg_path.write_text('{"language": "en"}', encoding="utf-8")
+
+    assert load_settings(path=cfg_path).overlay_text_timeout_s == 8.0

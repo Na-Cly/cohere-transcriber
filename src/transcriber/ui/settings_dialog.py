@@ -243,6 +243,14 @@ class SettingsDialog(QDialog):
         self._opacity_slider.setRange(50, 100)
         model_form.addRow("Overlay Opacity:", self._opacity_slider)
 
+        self._text_timeout_spin = QDoubleSpinBox()
+        self._text_timeout_spin.setRange(0.0, 600.0)
+        self._text_timeout_spin.setSingleStep(1.0)
+        self._text_timeout_spin.setDecimals(0)
+        self._text_timeout_spin.setSuffix(" s")
+        self._text_timeout_spin.setSpecialValueText("Keep until the next dictation")
+        model_form.addRow("Clear Transcript After:", self._text_timeout_spin)
+
         layout.addWidget(model_group)
 
         launcher_group = QGroupBox("Application Shortcut")
@@ -886,6 +894,7 @@ class SettingsDialog(QDialog):
         self._trailing_space_chk.setChecked(self._settings.append_trailing_space)
         self._hide_idle_chk.setChecked(self._settings.hide_overlay_when_idle)
         self._opacity_slider.setValue(int(round(self._settings.overlay_opacity * 100)))
+        self._text_timeout_spin.setValue(float(self._settings.overlay_text_timeout_s))
 
         self._hotkeys_enabled_chk.setChecked(self._settings.hotkeys_enabled)
         self._toggle_key_edit.setKeySequence(_portable_to_qt_seq(self._settings.shortcut_toggle))
@@ -1144,6 +1153,7 @@ class SettingsDialog(QDialog):
         updated.append_trailing_space = self._trailing_space_chk.isChecked()
         updated.hide_overlay_when_idle = self._hide_idle_chk.isChecked()
         updated.overlay_opacity = self._opacity_slider.value() / 100.0
+        updated.overlay_text_timeout_s = float(self._text_timeout_spin.value())
         updated.hotkeys_enabled = self._hotkeys_enabled_chk.isChecked()
         updated.shortcut_toggle = _qt_seq_to_portable(self._toggle_key_edit.keySequence())
         updated.shortcut_cancel = _qt_seq_to_portable(self._cancel_key_edit.keySequence())

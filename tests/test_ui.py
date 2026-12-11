@@ -192,6 +192,111 @@ def test_create_shortcut_button_reports_a_failure(monkeypatch):
     dialog.close()
 
 
+def test_overlay_clears_the_transcript_after_the_timeout():
+    _ensure_qapp()
+    from PySide6.QtCore import QElapsedTimer
+
+    overlay = DictationOverlay()
+    overlay.set_state(SessionState.IDLE, "Done")
+    overlay.set_text_timeout(0.05)
+    overlay.update_preview(
+        TranscriptPreview(text="hello there", raw_text="hello there", applied_overrides=())
+    )
+    assert not overlay._preview_label.isHidden()
+
+    waited = QElapsedTimer()
+    waited.start()
+    while waited.elapsed() < 1000 and not overlay._preview_label.isHidden():
+        QApplication.processEvents()
+
+    assert overlay._preview_label.isHidden()
+    assert overlay._preview_label.text() == ""
+    assert overlay._status_label.text() == "Ready"
+    overlay.close()
+
+
+def test_clearing_the_text_leaves_a_busy_state_alone():
+    _ensure_qapp()
+    overlay = DictationOverlay()
+    overlay.set_state(SessionState.LISTENING)
+    overlay.clear_transcript_text()
+
+    assert overlay._status_label.text().startswith("Listening")
+    overlay.close()
+
+
+def test_overlay_keeps_the_transcript_when_the_timeout_is_zero():
+    _ensure_qapp()
+    from PySide6.QtCore import QElapsedTimer
+
+    overlay = DictationOverlay()
+    overlay.set_text_timeout(0)
+    overlay.update_preview(
+        TranscriptPreview(text="keep me", raw_text="keep me", applied_overrides=())
+    )
+
+    waited = QElapsedTimer()
+    waited.start()
+    while waited.elapsed() < 300:
+        QApplication.processEvents()
+
+    assert not overlay._preview_label.isHidden()
+    assert overlay._text_timer.isActive() is False
+    overlay.close()
+
+
+def test_changing_the_timeout_restarts_the_clock():
+    _ensure_qapp()
+    overlay = DictationOverlay()
+    overlay.set_text_timeout(60)
+    overlay.update_preview(
+        TranscriptPreview(text="read me", raw_text="read me", applied_overrides=())
+    )
+
+    assert overlay._text_timer.isActive()
+    assert overlay._text_timer.interval() == 60000
+    overlay.close()
+
+
+def test_settings_dialog_round_trips_the_transcript_timeout(monkeypatch):
+    _ensure_qapp()
+    from transcriber.permissions import PermissionReport, PermissionStatus
+    from transcriber.ui import settings_dialog
+
+    monkeypatch.setattr(settings_dialog, "list_microphones", lambda: [])
+    monkeypatch.setattr(
+        settings_dialog,
+        "check_permissions",
+        lambda: PermissionReport(
+            microphone=PermissionStatus.GRANTED,
+            accessibility=PermissionStatus.GRANTED,
+            platform="Linux",
+            detail="Granted",
+        ),
+    )
+
+    settings = AppSettings()
+    settings.overlay_text_timeout_s = 12.0
+    dialog = SettingsDialog(settings)
+    assert dialog._text_timeout_spin.value() == 12.0
+
+    dialog._text_timeout_spin.setValue(3)
+    saved: list[AppSettings] = []
+    dialog.settings_saved.connect(saved.append)
+    dialog._on_save()
+
+    assert saved and saved[0].overlay_text_timeout_s == 3.0
+    dialog.close()
+
+
+def test_settings_dialog_shows_the_keep_forever_label():
+    _ensure_qapp()
+    dialog = SettingsDialog(AppSettings())
+    dialog._text_timeout_spin.setValue(0)
+    assert dialog._text_timeout_spin.text() == "Keep until the next dictation"
+    dialog.close()
+
+
 def test_update_buttons_start_in_the_safe_state():
     """Install and Restart are inert until a check finds something to install."""
     _ensure_qapp()
