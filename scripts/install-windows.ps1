@@ -258,11 +258,12 @@ Invoke-Checked -Title 'pip could not be upgraded' `
     -Action { & $VenvPython -m pip install --upgrade pip setuptools wheel --disable-pip-version-check }
 
 Write-Note 'torch is the largest download. The CPU build avoids a 2 GB CUDA download.'
-& $VenvPython -m pip install torch --index-url https://download.pytorch.org/whl/cpu --disable-pip-version-check
+Write-Note 'torch and torchaudio must come from the same index, or torchaudio is a CUDA build.'
+& $VenvPython -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.9.1+cpu" "torchaudio==2.9.1+cpu" --disable-pip-version-check
 if ($LASTEXITCODE -ne 0) {
     Write-Warn 'the CPU build was not available for this Python version'
-    Write-Note 'falling back to the default torch build from PyPI, the download is larger'
-    & $VenvPython -m pip install torch --disable-pip-version-check
+    Write-Note 'falling back to the default builds from PyPI, the download is larger'
+    & $VenvPython -m pip install torch torchaudio --disable-pip-version-check
     if ($LASTEXITCODE -ne 0) {
         Stop-WithError -Title 'torch could not be installed' `
             -Reason 'The torch download failed. This is almost always the network.' `
@@ -274,7 +275,7 @@ if ($LASTEXITCODE -ne 0) {
 "@
     }
 }
-Write-Ok 'torch installed'
+Write-Ok 'torch and torchaudio installed'
 
 # ---------------------------------------------------------------- 4. the app
 

@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 dependencies = [
+    # torchaudio must match torch, and on Linux and Windows it must come from the same index.
+    # Install the pair first; see docs/INSTALL-WINDOWS.md and docs/INSTALL-LINUX.md.
+    # A CUDA torchaudio on a CPU torch fails at model load with "libcudart.so.13".
     "transformers[torch,audio]>=5.27.0",
     "PySide6-Essentials>=6.7.0",
     "sounddevice>=0.5.0",

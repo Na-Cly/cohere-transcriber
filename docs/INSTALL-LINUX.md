@@ -77,25 +77,29 @@ You must see `README.md`, `pyproject.toml`, `src`, and `tests`.
 
 ## Step 4: Install the app
 
-Copy these four lines together, paste them into the terminal, and press Enter:
+Copy these five lines together, paste them into the terminal, and press Enter:
 
 ```
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
+python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.9.1+cpu" "torchaudio==2.9.1+cpu"
 python -m pip install -e .
 ```
 
 The download can take 5 to 20 minutes. Text scrolls the whole time. This is normal.
 
+Why the fourth line is long: `torch` and `torchaudio` must come from the same download index.
+If you install them separately, `torchaudio` is a CUDA build and the app stops with
+`libcudart.so.13: cannot open shared object file` when the model loads.
+
 Your prompt now starts with `(.venv)`. That shows the app environment is active. Every later
 command needs that prefix. If you open a new terminal, run `source .venv/bin/activate` again.
 
-On a machine with an NVIDIA card, install the CUDA build instead of the default build. It is larger
-but faster:
+On a machine with an NVIDIA card, use the CUDA index instead. It is larger but faster:
 
 ```
-python -m pip install torch --index-url https://download.pytorch.org/whl/cu124
+python -m pip install --index-url https://download.pytorch.org/whl/cu128 "torch==2.9.1" "torchaudio==2.9.1"
 python -m pip install -e .
 ```
 
@@ -162,6 +166,8 @@ transcriber-ctl toggle
 | `No module named sounddevice` after a working install | The environment is not active | Run `source .venv/bin/activate` first |
 | PortAudio error or no input device | PortAudio is missing | `sudo apt install libportaudio2` |
 | `command not found: transcriber` | The environment is not active | Run `source .venv/bin/activate` first |
+| Model load stops with `libcudart.so.13: cannot open shared object file` | torchaudio is a CUDA build but torch is the CPU build | `python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.9.1+cpu" "torchaudio==2.9.1+cpu"` |
+| Model load stops with `Could not load this library: .../lib/_torchaudio.so` | Same cause: the two packages drifted apart | Install the matched pair on the line above |
 | Download stops at `reconstructing file` and 0% | The Hugging Face Xet backend stalls | Run `export HF_HUB_DISABLE_XET=1` and start again |
 | No text appears on Wayland | Wayland blocks synthetic typing | `sudo apt install wtype`, or use clipboard output |
 | Nothing is typed into a window | X11 typing failed | `sudo apt install xdotool`, then restart the app |

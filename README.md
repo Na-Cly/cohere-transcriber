@@ -42,13 +42,18 @@ cd cohere-transcriber
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -U pip
+# Linux and Windows: the CPU index. macOS: plain PyPI, without the "+cpu" suffix below.
+python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.9.1+cpu" "torchaudio==2.9.1+cpu"
 python -m pip install -e .
 python scripts/check_install.py
 transcriber
 ```
 
-On Windows, run `py -3.12 -m venv .venv`, then `.venv\Scripts\activate`, then the same `pip` lines,
-then `.venv\Scripts\transcriber.exe`.
+torch and torchaudio must be the same version. PyPI serves a CUDA build of torchaudio, so a CPU
+torch needs both packages from the CPU index. See the OS guide if the model load fails with
+`libcudart`.
+
+On Windows, double-click `scripts\install-windows.bat` instead. It runs the steps above for you.
 
 ### Using uv
 
@@ -66,6 +71,15 @@ python scripts/check_install.py
 
 One line per dependency. A failed line prints the exact `pip` command that fixes it. Run it after
 any change to the environment, and after a failed start.
+
+To prove the model download and the transcription work without opening the window:
+
+```bash
+python scripts/verify_model.py
+```
+
+It downloads if needed, prints the cache path and the resolved revision, loads the model, and
+transcribes a known English sample. `--offline` repeats the run with no network.
 
 ## Usage
 

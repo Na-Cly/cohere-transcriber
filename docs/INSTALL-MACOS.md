@@ -67,16 +67,20 @@ You must see `README.md`, `pyproject.toml`, `src`, and `tests`.
 
 ## Step 4: Install the app
 
-Copy these four lines together, paste them into Terminal, and press **Return**:
+Copy these five lines together, paste them into Terminal, and press **Return**:
 
 ```
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
+python -m pip install "torch==2.9.1" "torchaudio==2.9.1"
 python -m pip install -e .
 ```
 
 The download can take 5 to 20 minutes. Text scrolls the whole time. This is normal.
+
+Why torch and torchaudio have version numbers: they must be the same version. A mismatched pair
+stops the app when the model loads. 2.9.1 is a version pair that is known to work.
 
 Your prompt now starts with `(.venv)`. That shows the app environment is active. Every later
 command needs that prefix. If you open a new Terminal window, run `source .venv/bin/activate`
@@ -157,6 +161,7 @@ Run it in the project folder with the environment active.
 | `ERROR: Could not find a version that satisfies the requirement` | Python is older than 3.11 | Use `python3.12 -m venv .venv`, not `python3` |
 | `ERROR: File "setup.py" or "setup.cfg" not found` | pip is older than 21.3 | `python -m pip install -U pip` |
 | `OSError: Can't load the model ... pytorch_model.bin` | transformers is older than 5.27.0 | `python -m pip install -U "transformers[torch,audio]>=5.27.0"` |
+| Model load stops with `Could not load this library: ..._torchaudio...` | torch and torchaudio are different versions | `python -m pip install "torch==2.9.1" "torchaudio==2.9.1"` |
 | Download stops at `reconstructing file` and 0% | The Hugging Face Xet backend stalls | Run `export HF_HUB_DISABLE_XET=1` and start the app again |
 | The download stops again and again | iCloud Private Relay or a VPN | Turn off Private Relay in System Settings → Apple Account → iCloud |
 | `zsh: killed` while the model loads | Not enough memory | Close other apps. The model needs about 2 GB of RAM. |

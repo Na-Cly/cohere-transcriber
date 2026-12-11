@@ -122,6 +122,42 @@ def check_python() -> None:
              "run this check inside .venv, see the install guide for your OS")
 
 
+CPU_PAIR = ('python -m pip install --index-url https://download.pytorch.org/whl/cpu '
+            '"torch==2.9.1+cpu" "torchaudio==2.9.1+cpu"')
+
+
+def check_torchaudio(torch_module: object | None) -> None:
+    """torchaudio must match torch, and it must not be a CUDA build on a CPU torch."""
+    try:
+        torchaudio = importlib.import_module("torchaudio")
+    except Exception as error:
+        text = str(error).lower()
+        cuda_build = any(token in text for token in
+                         ("libcudart", "libtorch_cuda", "libc10_cuda", "cudart64", "torch_cuda"))
+        if cuda_build:
+            fail("torchaudio", "this wheel is a CUDA build, but torch is the CPU build",
+                 CPU_PAIR)
+        else:
+            fail("torchaudio", f"{type(error).__name__}: {error}", CPU_PAIR)
+        return
+
+    line("torchaudio", torchaudio.__version__)
+
+    try:
+        from torchaudio.functional import forced_align, merge_tokens  # noqa: F401
+
+        line("torchaudio functions", "forced_align and merge_tokens present")
+    except Exception as error:
+        fail("torchaudio functions", f"{type(error).__name__}: {error}", CPU_PAIR)
+
+    if torch_module is not None:
+        torch_version = str(getattr(torch_module, "__version__", "0"))
+        if parse_version(torch_version)[:2] != parse_version(str(torchaudio.__version__))[:2]:
+            warn("torchaudio version",
+                 f"{torchaudio.__version__} does not match torch {torch_version}",
+                 "install both from one index: " + CPU_PAIR)
+
+
 def check_packages() -> None:
     need("numpy", "numpy>=1.26")
 
@@ -129,6 +165,8 @@ def check_packages() -> None:
     if torch is not None:
         backend = "cuda" if torch.cuda.is_available() else "cpu"
         line("torch backend", backend)
+
+    check_torchaudio(torch)
 
     transformers = need("transformers", "transformers[torch,audio]>=5.27.0")
     if transformers is not None:

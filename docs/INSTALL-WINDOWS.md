@@ -150,6 +150,7 @@ run the check again.
 | The first sentence takes 10 seconds | The model loads into memory once | Normal. Later sentences are faster. |
 | The model download stops at 0% | The Hugging Face Xet backend stalls | Set `HF_HUB_DISABLE_XET=1` in the window before you start the app, then start it again |
 | The model download fails again and again | A VPN, a proxy, or a firewall | Turn off the VPN, then run `.venv\Scripts\python -m pip install -U huggingface_hub` and start the app again |
+| Model load stops with `OSError: Could not load this library: ..._torchaudio...` | torchaudio is a CUDA build, but torch is the CPU build | Run `scripts\install-windows.bat` again. The installer installs the matched CPU pair. |
 
 Still stuck? Open a Command Prompt in the project folder, run
 `.venv\Scripts\python scripts\check_install.py`, and copy the whole output.
