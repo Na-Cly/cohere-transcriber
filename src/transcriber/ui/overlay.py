@@ -202,6 +202,16 @@ class DictationOverlay(QWidget):
         self._override_label.setVisible(False)
         card_layout.addWidget(self._override_label)
 
+        # Badge showing the optional AI cleanup pass ran on this transcript
+        self._ai_label = QLabel("AI cleanup applied")
+        self._ai_label.setWordWrap(True)
+        self._ai_label.setStyleSheet(
+            "font-size: 11px; color: #A7F3D0; background-color: rgba(16, 185, 129, 38); "
+            "border: 1px solid rgba(16, 185, 129, 80); border-radius: 6px; padding: 3px 7px;"
+        )
+        self._ai_label.setVisible(False)
+        card_layout.addWidget(self._ai_label)
+
         outer.addWidget(self._card)
 
     def position_on_screen(self, saved_x: int | None, saved_y: int | None) -> None:
@@ -323,6 +333,7 @@ class DictationOverlay(QWidget):
             self._override_label.setVisible(True)
         else:
             self._override_label.setVisible(False)
+        self._ai_label.setVisible(bool(getattr(preview, "ai_cleaned", False)))
         self.adjustSize()
 
     def _on_tick(self) -> None:

@@ -8,6 +8,7 @@ Speak naturally, toggle off, and your words are transcribed locally, passed thro
 
 - **Local ASR with Cohere Transcribe 2 Nano**: Runs offline via Hugging Face `transformers>=5.27.0` with automatic `CUDA`, Apple Silicon `MPS` (native `bfloat16`), or `CPU` selection, plus `clean` (filler-free) or `verbatim` transcript modes across 14 languages.
 - **Custom Text Replacements (Overrides)**: Define literal or regex rules (case-sensitive, whole-word, multi-word phrases, `\n` line breaks), reorder rules, import/export JSON, and preview changes with the built-in Override Tester.
+- **Optional AI Cleanup**: An off-by-default second pass that fixes punctuation, casing, and names the ASR misheard, using a model on your own machine (llama.cpp, Ollama, LM Studio, vLLM) or a hosted API with your own key (OpenAI, Anthropic, Gemini, Groq, Mistral, OpenRouter, any OpenAI-compatible endpoint). Your replacement rules are fed to it as a glossary and still run afterwards, so a deterministic rule always has the last word. Every failure path types the raw transcript instead. See [docs/AI-CLEANUP.md](docs/AI-CLEANUP.md).
 - **Non-Focus-Stealing Floating Overlay**: Always-on-top HUD showing recording status, elapsed timer, live audio level waveform, and transcribed text with applied-override badges without stealing focus from your editor or browser.
 - **Global Keyboard Shortcuts**: Customizable shortcuts handled directly by the overlay (macOS Carbon `RegisterEventHotKey`, Windows `RegisterHotKey`, Linux X11 `GlobalHotKeys`), plus an optional fast local CLI (`transcriber-ctl`) for scripting or Wayland compositors.
 - **Hide to Menu Bar / System Tray**: Hide the overlay with a shortcut (`Control+Option+H` / `Ctrl+Alt+H`) or the `–` button while keeping an always-visible pulsing status icon in your menu bar / system tray.
@@ -158,6 +159,25 @@ After that the app starts from the desktop, with no terminal.
 Each install guide lists the exact click path for its system:
 [Windows](docs/INSTALL-WINDOWS.md) · [macOS](docs/INSTALL-MACOS.md) ·
 [Linux](docs/INSTALL-LINUX.md).
+
+## Optional AI cleanup
+
+Cohere Transcribe 2 Nano gets the words right and punctuation roughly right.
+If you want the transcript to land with names, casing, and commas already
+fixed, turn on **Settings → AI Cleanup**. Off by default; no audio is ever
+uploaded, only the transcript; a local endpoint keeps it on your machine.
+
+```
+audio -> Cohere Transcribe 2 Nano -> [AI cleanup] -> your replacement rules -> typing
+```
+
+- Local: any `/v1/chat/completions` server — llama.cpp, Ollama, LM Studio, vLLM. No key.
+- Hosted: OpenAI, Anthropic, Gemini, Groq, Mistral, OpenRouter, or a custom endpoint. Bring your own key.
+- The **Test Endpoint** button sends one sample sentence through the real code path before you save.
+- On any error, timeout, or implausible response the raw transcript is typed. No dictation is lost.
+
+Full setup, provider table, prompt and glossary behaviour, failure matrix, and
+troubleshooting: [docs/AI-CLEANUP.md](docs/AI-CLEANUP.md).
 
 ## Development & Tests
 

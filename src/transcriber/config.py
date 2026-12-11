@@ -12,6 +12,7 @@ from typing import Any
 from platformdirs import user_config_dir, user_runtime_dir
 
 from . import APP_NAME, DEFAULT_MODEL_ID
+from .postprocess import PostProcessConfig
 
 # Default overlay shortcuts. Three keys, because Alt+Space alone is the Windows window menu
 # and clashes with many editors and window managers.
@@ -138,6 +139,9 @@ class AppSettings:
     # External IPC control
     ipc_port: int = 0  # 0 = ephemeral loopback port chosen automatically
 
+    # Optional second pass through a local or hosted chat model
+    postprocess: PostProcessConfig = field(default_factory=PostProcessConfig)
+
     # Real-time text replacement overrides
     replacements: list[ReplacementRule] = field(default_factory=default_replacement_rules)
 
@@ -154,10 +158,14 @@ class AppSettings:
         if not (0 <= int(self.ipc_port) <= 65535):
             self.ipc_port = 0
         self.ipc_port = int(self.ipc_port)
+        if isinstance(self.postprocess, dict):
+            self.postprocess = PostProcessConfig.from_dict(self.postprocess)
+        self.postprocess.validate()
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["replacements"] = [r.to_dict() for r in self.replacements]
+        data["postprocess"] = self.postprocess.to_dict()
         return data
 
     @classmethod
@@ -200,6 +208,7 @@ class AppSettings:
             hide_overlay_when_idle=bool(data.get("hide_overlay_when_idle", False)),
             mic_prompt_dismissed=bool(data.get("mic_prompt_dismissed", False)),
             ipc_port=int(data.get("ipc_port", 0)),
+            postprocess=PostProcessConfig.from_dict(data.get("postprocess")),
             replacements=rules,
         )
         settings.validate()

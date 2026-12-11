@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
@@ -89,6 +91,70 @@ def test_tray_controller_updates_icon_and_overlay_toggle_label():
     tray.hide()
 
 
+def test_settings_dialog_ai_cleanup_tab_defaults_and_save(monkeypatch):
+    _ensure_qapp()
+    from transcriber.permissions import PermissionReport, PermissionStatus
+    from transcriber.postprocess import get_preset
+    from transcriber.ui import settings_dialog
+
+    monkeypatch.setattr(settings_dialog, "list_microphones", lambda: [])
+    monkeypatch.setattr(
+        settings_dialog,
+        "check_permissions",
+        lambda: PermissionReport(
+            microphone=PermissionStatus.GRANTED,
+            accessibility=PermissionStatus.GRANTED,
+            platform="macOS",
+            detail="Granted",
+        ),
+    )
+
+    dialog = SettingsDialog(AppSettings(), ipc_endpoint="http://127.0.0.1:12345/v1/command")
+    assert dialog._tabs.count() == 5
+    assert dialog._tabs.tabText(2) == "AI Cleanup"
+
+    # Choosing a hosted preset fills its endpoint, model, and env var.
+    dialog._ai_preset_combo.setCurrentIndex(dialog._ai_preset_combo.findData("anthropic"))
+    preset = get_preset("anthropic")
+    assert dialog._ai_base_url_edit.text() == preset.base_url
+    assert dialog._ai_model_edit.text() == preset.model
+    assert dialog._ai_key_env_edit.text() == preset.api_key_env
+    assert dialog._collect_postprocess_config().style == "anthropic"
+
+    # Enabling with a missing key must block the save, not silently store nothing.
+    dialog._ai_enabled_chk.setChecked(True)
+    dialog._ai_key_env_edit.setText("")
+    with pytest.raises(ValueError, match="API key"):
+        dialog._collect_postprocess_config(strict=True)
+
+    # A keyless loopback endpoint saves.
+    dialog._ai_preset_combo.setCurrentIndex(dialog._ai_preset_combo.findData("local"))
+    dialog._ai_model_edit.setText("qwen3")
+    dialog._ai_key_edit.setText("")
+    dialog._ai_timeout_spin.setValue(6.5)
+    saved: list[AppSettings] = []
+    dialog.settings_saved.connect(saved.append)
+    dialog._on_save()
+
+    assert saved and saved[0].postprocess.enabled is True
+    assert saved[0].postprocess.base_url == get_preset("local").base_url
+    assert saved[0].postprocess.model == "qwen3"
+    assert saved[0].postprocess.timeout_s == 6.5
+    dialog.close()
+
+
+def test_overlay_shows_ai_cleanup_badge():
+    _ensure_qapp()
+    overlay = DictationOverlay()
+    overlay.update_preview(
+        TranscriptPreview(text="Hello.", raw_text="hello", applied_overrides=(), ai_cleaned=True)
+    )
+    assert overlay._ai_label.isVisibleTo(overlay)
+    overlay.update_preview(
+        TranscriptPreview(text="Hello.", raw_text="hello", applied_overrides=(), ai_cleaned=False)
+    )
+    assert not overlay._ai_label.isVisibleTo(overlay)
+    overlay.close()
 def test_create_shortcut_button_reports_the_path(monkeypatch, tmp_path):
     """The button must show where the launcher went, and must not open a modal dialog in tests."""
     _ensure_qapp()

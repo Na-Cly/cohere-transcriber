@@ -3,8 +3,12 @@
 Flow:
   - Toggle ON  -> capture 16 kHz mono audio until Toggle OFF.
   - Toggle OFF -> encode & decode full recording via Cohere Transcribe 2 Nano,
-                  apply text replacement overrides, update the overlay preview,
-                  and inject into the focused application.
+                  optionally clean the transcript up with a chat model
+                  (postprocess.py), apply text replacement overrides, update
+                  the overlay preview, and inject into the focused application.
+
+Order matters: the AI pass runs *before* the overrides, so a replacement rule
+still has the last word and the overlay's override badges stay truthful.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from .audio import AudioRecorder
 from .config import AppSettings
 from .injector import TextInjectorProtocol
 from .model import TARGET_SAMPLE_RATE, TranscriptionBackend
+from .postprocess import PostProcessor, rules_as_glossary
 from .replacements import AppliedOverride, ReplacementResult, TextReplacementEngine
 
 if TYPE_CHECKING:
@@ -40,6 +45,7 @@ class TranscriptPreview:
     text: str
     raw_text: str
     applied_overrides: tuple[AppliedOverride, ...]
+    ai_cleaned: bool = False
 
 
 class DictationSession:
@@ -52,6 +58,7 @@ class DictationSession:
         replacements: TextReplacementEngine,
         injector: TextInjectorProtocol,
         *,
+        postprocessor: PostProcessor | None = None,
         on_state_change: Callable[[SessionState, str], None] | None = None,
         on_level: Callable[[float], None] | None = None,
         on_preview: Callable[[TranscriptPreview], None] | None = None,
@@ -62,6 +69,7 @@ class DictationSession:
         self._model = model
         self._replacements = replacements
         self._injector = injector
+        self._postprocessor = postprocessor
 
         self._on_state_change = on_state_change
         self._on_level = on_level
@@ -85,6 +93,8 @@ class DictationSession:
     def update_settings(self, settings: AppSettings) -> None:
         self._settings = settings
         self._replacements.update_rules(settings.replacements)
+        if self._postprocessor is not None:
+            self._postprocessor.configure(settings.postprocess)
         if hasattr(self._injector, "method"):
             setattr(self._injector, "method", settings.injection_method)
 
@@ -197,15 +207,17 @@ class DictationSession:
                 language=self._settings.language,
                 transcript_mode=self._settings.transcript_mode,
             )
-            result = self._replacements.apply(raw_text)
+            cleaned_text, ai_cleaned = self._maybe_postprocess(raw_text)
+            result = self._replacements.apply(cleaned_text)
             logger.info("Transcribed %d chars (%d override(s))", len(result.text), len(result.applied))
 
             if self._on_preview is not None:
                 self._on_preview(
                     TranscriptPreview(
                         text=result.text,
-                        raw_text=result.original_text,
+                        raw_text=raw_text,
                         applied_overrides=result.applied,
+                        ai_cleaned=ai_cleaned,
                     )
                 )
             if result.text:
@@ -218,3 +230,20 @@ class DictationSession:
             self._set_state(SessionState.IDLE, "Done")
         except Exception as exc:
             self._emit_error(f"Transcription failed: {exc}")
+
+    def _maybe_postprocess(self, raw_text: str) -> tuple[str, bool]:
+        """Run the optional AI cleanup. Returns (text, whether the pass ran)."""
+        if self._postprocessor is None or not self._postprocessor.enabled or not raw_text.strip():
+            return raw_text, False
+
+        self._set_state(SessionState.TRANSCRIBING, "Polishing transcript...")
+        outcome = self._postprocessor.process(
+            raw_text,
+            glossary=rules_as_glossary(self._settings.replacements),
+        )
+        if outcome.error:
+            logger.warning("AI cleanup skipped, typing the raw transcript: %s", outcome.error)
+            return raw_text, False
+        if outcome.skipped:
+            return raw_text, False
+        return outcome.text, True
