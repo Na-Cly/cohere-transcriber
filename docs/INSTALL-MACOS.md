@@ -105,7 +105,7 @@ A small floating bar appears. An icon appears in the menu bar.
 
 The first start downloads 912 MB of model weights. Wait for the word **Ready**.
 
-Press **Option+Space** (`⌥Space`), say one sentence, and press **Option+Space** again. Your words
+Press **Control+Option+Space** (`⌃⌥Space`), say one sentence, and press it again. Your words
 appear in the window that had focus.
 
 Start the app with `transcriber` every time, after you activate the environment with
@@ -129,6 +129,15 @@ new permission only to a fresh process.
 
 If Accessibility stays off, Cohere Transcriber copies the text to the clipboard instead. Paste it
 with **Command+V**.
+
+## Add an app icon (optional)
+
+1. Open **Settings** with the menu bar icon, then the **Audio & Model** tab.
+2. Click **Create Shortcut** in the **Application Shortcut** box.
+
+`Cohere Transcriber.app` appears in `~/Applications`. Drag it into the Dock to keep it there.
+macOS may refuse the first launch because the app is unsigned: right-click the app in Finder and
+choose **Open** once.
 
 ## Check the install yourself
 

@@ -11,7 +11,7 @@ Speak naturally, toggle off, and your words are transcribed locally, passed thro
 - **Optional AI Cleanup**: An off-by-default second pass that fixes punctuation, casing, and names the ASR misheard, using a model on your own machine (llama.cpp, Ollama, LM Studio, vLLM) or a hosted API with your own key (OpenAI, Anthropic, Gemini, Groq, Mistral, OpenRouter, any OpenAI-compatible endpoint). Your replacement rules are fed to it as a glossary and still run afterwards, so a deterministic rule always has the last word. Every failure path types the raw transcript instead. See [docs/AI-CLEANUP.md](docs/AI-CLEANUP.md).
 - **Non-Focus-Stealing Floating Overlay**: Always-on-top HUD showing recording status, elapsed timer, live audio level waveform, and transcribed text with applied-override badges without stealing focus from your editor or browser.
 - **Global Keyboard Shortcuts**: Customizable shortcuts handled directly by the overlay (macOS Carbon `RegisterEventHotKey`, Windows `RegisterHotKey`, Linux X11 `GlobalHotKeys`), plus an optional fast local CLI (`transcriber-ctl`) for scripting or Wayland compositors.
-- **Hide to Menu Bar / System Tray**: Hide the overlay with a shortcut (`Option+Shift+H` / `Alt+Shift+H`) or the `–` button while keeping an always-visible pulsing status icon in your menu bar / system tray.
+- **Hide to Menu Bar / System Tray**: Hide the overlay with a shortcut (`Control+Option+H` / `Ctrl+Alt+H`) or the `–` button while keeping an always-visible pulsing status icon in your menu bar / system tray.
 - **Cross-Platform Settings & Permission Checks**: Microphone selector with live input level meter, automatic first-run microphone permission prompting on macOS/Windows/Linux, and macOS Accessibility permission guidance.
 
 ## Install
@@ -82,6 +82,16 @@ python scripts/verify_model.py
 It downloads if needed, prints the cache path and the resolved revision, loads the model, and
 transcribes a known English sample. `--offline` repeats the run with no network.
 
+To measure how fast text injection is on your machine:
+
+```bash
+python scripts/measure_injection.py --live
+```
+
+It opens a window, types a 300-character sample into it, and prints the injection call time, the
+delay before the first character, the delay before the last character, and whether the text
+arrived intact.
+
 ## Usage
 
 Launch the desktop app:
@@ -102,9 +112,9 @@ All shortcuts can be customized or disabled under **Settings → Shortcuts**:
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
-| Toggle Dictation (Start / Stop) | `Option+Space` (`⌥Space`) | `Alt+Space` |
-| Cancel Dictation | `Option+Esc` (`⌥Esc`) | `Alt+Esc` |
-| Show / Hide Overlay | `Option+Shift+H` (`⌥⇧H`) | `Alt+Shift+H` |
+| Toggle Dictation (Start / Stop) | `Control+Option+Space` (`⌃⌥Space`) | `Ctrl+Alt+Space` |
+| Cancel Dictation | `Control+Option+Esc` (`⌃⌥Esc`) | `Ctrl+Alt+Esc` |
+| Show / Hide Overlay | `Control+Option+H` (`⌃⌥H`) | `Ctrl+Alt+H` |
 
 ### Optional CLI Control (`transcriber-ctl`)
 
@@ -119,6 +129,17 @@ transcriber-ctl overlay   # Show or hide the floating overlay
 transcriber-ctl status    # Print JSON status
 transcriber-ctl settings  # Open Settings window
 ```
+
+## Desktop shortcut
+
+Open **Settings**, then the **Audio & Model** tab, and click **Create Shortcut**. The app writes
+its own launcher:
+
+- Windows: a Start Menu entry, named "Cohere Transcriber".
+- macOS: `~/Applications/Cohere Transcriber.app`.
+- Linux: an application-menu entry, plus a Desktop copy when that folder exists.
+
+After that the app starts from the desktop, with no terminal.
 
 ## OS Permissions
 

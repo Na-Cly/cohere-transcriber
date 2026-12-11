@@ -121,7 +121,7 @@ transcriber
 A small floating bar appears. The first start downloads 912 MB of model weights. Wait for the word
 **Ready**.
 
-Press **Alt+Space**, say one sentence, and press **Alt+Space** again. Your words appear in the
+Press **Ctrl+Alt+Space**, say one sentence, and press it again. Your words appear in the
 window that had focus.
 
 Start the app with `transcriber` every time, after you activate the environment with
@@ -140,6 +140,14 @@ Some compositors block global shortcuts. In that case run the app with a termina
 ```
 transcriber-ctl toggle
 ```
+
+## Add an app menu entry (optional)
+
+1. Open **Settings** with the tray icon, then the **Audio & Model** tab.
+2. Click **Create Shortcut** in the **Application Shortcut** box.
+
+The entry appears in your application menu. If a `Desktop` folder exists, a copy lands there too.
+On GNOME, right-click the Desktop copy and choose **Allow Launching**.
 
 ## Update the app later
 

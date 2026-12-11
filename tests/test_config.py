@@ -22,7 +22,7 @@ def test_settings_round_trip(tmp_path: Path):
         language="ja",
         transcript_mode="verbatim",
         microphone_name="USB Studio Mic",
-        shortcut_overlay="Alt+Shift+H",
+        shortcut_overlay="Ctrl+Alt+Shift+O",
         replacements=[
             ReplacementRule(source="my email", replacement="dev@example.com"),
             ReplacementRule(source="bullet", replacement="- ", whole_word=True),
@@ -34,9 +34,36 @@ def test_settings_round_trip(tmp_path: Path):
     assert loaded.language == "ja"
     assert loaded.transcript_mode == "verbatim"
     assert loaded.microphone_name == "USB Studio Mic"
-    assert loaded.shortcut_overlay == "Alt+Shift+H"
+    assert loaded.shortcut_overlay == "Ctrl+Alt+Shift+O"
     assert len(loaded.replacements) == 2
     assert loaded.replacements[0].replacement == "dev@example.com"
+
+
+def test_default_shortcuts_use_three_keys():
+    settings = AppSettings()
+    assert settings.shortcut_toggle == "Ctrl+Alt+Space"
+    assert settings.shortcut_cancel == "Ctrl+Alt+Escape"
+    assert settings.shortcut_overlay == "Ctrl+Alt+H"
+
+
+def test_legacy_shortcuts_are_upgraded(tmp_path: Path):
+    cfg_path = tmp_path / "settings.json"
+    cfg_path.write_text(
+        '{"shortcut_toggle": "Alt+Space", "shortcut_cancel": "Alt+Escape", '
+        '"shortcut_overlay": "Alt+Shift+H"}',
+        encoding="utf-8",
+    )
+    loaded = load_settings(path=cfg_path)
+    assert loaded.shortcut_toggle == "Ctrl+Alt+Space"
+    assert loaded.shortcut_cancel == "Ctrl+Alt+Escape"
+    assert loaded.shortcut_overlay == "Ctrl+Alt+H"
+
+
+def test_custom_shortcut_is_not_rewritten(tmp_path: Path):
+    cfg_path = tmp_path / "settings.json"
+    cfg_path.write_text('{"shortcut_toggle": "Ctrl+Shift+F9"}', encoding="utf-8")
+    loaded = load_settings(path=cfg_path)
+    assert loaded.shortcut_toggle == "Ctrl+Shift+F9"
 
 
 def test_settings_validation_clamps_out_of_range():

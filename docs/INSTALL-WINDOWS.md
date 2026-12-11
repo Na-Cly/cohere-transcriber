@@ -93,7 +93,7 @@ the screen, and an icon appears in the system tray.
 The first start downloads 912 MB of model weights. The bar shows the download. Wait for the word
 **Ready**.
 
-Press **Alt+Space**, say one sentence, and press **Alt+Space** again. Your words appear in the
+Press **Ctrl+Alt+Space**, say one sentence, and press it again. Your words appear in the
 window that had focus.
 
 Start the app with `run-windows.bat` every time. You can right-click that file and choose
@@ -108,6 +108,15 @@ If you clicked **No**, or the app records silence:
 1. Open **Settings → Privacy & security → Microphone**.
 2. Turn on **Microphone access**.
 3. Turn on **Let desktop apps access your microphone**.
+
+## Add a Start Menu shortcut (optional)
+
+1. Start the app with `run-windows.bat`.
+2. Open **Settings** with the tray icon, then the **Audio & Model** tab.
+3. Click **Create Shortcut** in the **Application Shortcut** box.
+
+The app appears in the Start Menu as "Cohere Transcriber". Right-click that entry and choose
+**Pin to Start** to keep it on the Start screen.
 
 ## Check the install yourself
 
