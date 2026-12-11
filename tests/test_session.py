@@ -63,3 +63,38 @@ def test_session_finalize_applies_overrides_and_injects():
     assert previews[0].text == "hello Cohere Transcribe\ntesting"
     assert len(previews[0].applied_overrides) == 2
     assert states[-1][0] == SessionState.IDLE
+
+
+def _loading_label_for(monkeypatch, model_id: str) -> str:
+    """Run only the part of start() that names the model, without loading or recording."""
+    started: list[object] = []
+
+    class _Thread:
+        def __init__(self, target=None, **kwargs) -> None:  # noqa: ANN001
+            started.append(target)
+
+        def start(self) -> None:
+            pass
+
+    monkeypatch.setattr("transcriber.session.threading.Thread", _Thread)
+
+    settings = AppSettings(model_id=model_id)
+    model = _FakeModel([])
+    model.is_loaded = False
+    states = []
+    session = DictationSession(
+        settings,
+        model,
+        TextReplacementEngine([]),
+        _FakeInjector(),
+        on_state_change=lambda st, detail: states.append((st, detail)),
+    )
+    session.start()
+    assert states and states[0][0] == SessionState.LOADING_MODEL
+    return states[0][1]
+
+
+def test_session_names_the_selected_model_while_loading(monkeypatch):
+    assert _loading_label_for(monkeypatch, "nano") == "Loading Cohere Transcribe 2 Nano..."
+    assert _loading_label_for(monkeypatch, "full") == "Loading Cohere Transcribe 2..."
+    assert _loading_label_for(monkeypatch, "someone/custom") == "Loading custom model (someone/custom)..."

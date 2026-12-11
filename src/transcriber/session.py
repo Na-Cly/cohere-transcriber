@@ -2,7 +2,8 @@
 
 Flow:
   - Toggle ON  -> capture 16 kHz mono audio until Toggle OFF.
-  - Toggle OFF -> encode & decode full recording via Cohere Transcribe 2 Nano,
+  - Toggle OFF -> encode & decode the full recording via the selected speech
+                  model (Nano or the full Cohere Transcribe 2),
                   apply text replacement overrides, update the overlay preview,
                   and inject into the focused application.
 """
@@ -19,6 +20,7 @@ from .audio import AudioRecorder
 from .config import AppSettings
 from .injector import TextInjectorProtocol
 from .model import TARGET_SAMPLE_RATE, TranscriptionBackend
+from .models import model_label
 from .replacements import AppliedOverride, ReplacementResult, TextReplacementEngine
 
 if TYPE_CHECKING:
@@ -122,7 +124,10 @@ class DictationSession:
                 return
 
             if not self._model.is_loaded:
-                self._set_state(SessionState.LOADING_MODEL, "Loading Cohere Transcribe 2 Nano...")
+                self._set_state(
+                    SessionState.LOADING_MODEL,
+                    f"Loading {model_label(self._settings.model_id)}...",
+                )
                 threading.Thread(
                     target=self._load_then_start,
                     name="transcriber-model-load",

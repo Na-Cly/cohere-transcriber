@@ -6,9 +6,9 @@ about 10 minutes. You do not need programming experience.
 You need:
 
 - macOS 13 (Ventura) or newer
-- 6 GB of free disk space
+- 6 GB of free disk space (11 GB if you pick the full 2B model)
 - An internet connection. The first start downloads the model once.
-- About 912 MB of extra download for the model
+- About 0.9 GB of extra download for the model (4.3 GB for the full 2B model)
 
 ## Step 1: Install Python
 
@@ -103,7 +103,7 @@ transcriber
 
 A small floating bar appears. An icon appears in the menu bar.
 
-The first start downloads 912 MB of model weights. Wait for the word **Ready**.
+The first start downloads 0.9 GB of model weights (Nano). Wait for the word **Ready**.
 
 Press **Control+Option+Space** (`⌃⌥Space`), say one sentence, and press it again. Your words
 appear in the window that had focus.
@@ -158,7 +158,8 @@ Run it in the project folder with the environment active.
 1. Delete the `cohere-transcriber-main` folder.
 2. Optional: delete `~/Library/Application Support/cohere-transcriber` to remove your settings and
    your replacement list.
-3. Optional: delete `~/.cache/huggingface` to remove the 912 MB model.
+3. Optional: delete `~/.cache/huggingface` to remove the downloaded model (0.9 GB, or 4.3 GB with the
+   full model).
 
 ## If something goes wrong
 

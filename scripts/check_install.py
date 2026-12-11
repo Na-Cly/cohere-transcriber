@@ -243,6 +243,12 @@ def check_app() -> None:
     line("transcriber package", str(getattr(module, "__version__", "installed")))
 
     model_id = str(getattr(module, "DEFAULT_MODEL_ID", ""))
+    try:  # report the model this machine actually selected, not just the default
+        from transcriber.config import load_settings
+
+        model_id = load_settings().model_id or model_id
+    except Exception:
+        pass
     if model_id:
         line("model", model_id)
 
@@ -251,8 +257,8 @@ def check_app() -> None:
     if model_id and os.path.isdir(cache):
         line("model cache", "downloaded")
     elif model_id:
-        warn("model cache", "not downloaded yet, about 912 MB on the first run",
-             "the app downloads it automatically, or run: hf download " + model_id)
+        warn("model cache", "not downloaded yet, 0.9 GB (Nano) or 4.3 GB (full model) on the first run",
+             "the app downloads whichever model is selected, or run: hf download " + model_id)
 
 
 def main() -> int:

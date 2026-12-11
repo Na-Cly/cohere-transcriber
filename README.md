@@ -1,12 +1,13 @@
 # Cohere Transcriber
 
-Cross-platform desktop dictation app with a floating text-replacement overlay powered by [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (450M-parameter Apache-2.0 ASR model supporting 14 languages).
+Cross-platform desktop dictation app with a floating text-replacement overlay, powered by Cohere Transcribe 2: the 450M [`nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) checkpoint by default, or the full 2B [`cohere-transcribe-2.0`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) model on a machine with the headroom for it (Apache-2.0, 14 languages).
 
 Speak naturally, toggle off, and your words are transcribed locally, passed through your custom text-replacement overrides, and typed directly into whichever window or text field currently has focus.
 
 ## Features
 
-- **Local ASR with Cohere Transcribe 2 Nano**: Runs offline via Hugging Face `transformers>=5.27.0` with automatic `CUDA`, Apple Silicon `MPS` (native `bfloat16`), or `CPU` selection, plus `clean` (filler-free) or `verbatim` transcript modes across 14 languages.
+- **Local ASR with Cohere Transcribe 2**: Runs offline via Hugging Face `transformers>=5.27.0` with automatic `CUDA`, Apple Silicon `MPS` (native `bfloat16`), or `CPU` selection, plus `clean` (filler-free) or `verbatim` transcript modes across 14 languages.
+- **Choose the model, per machine**: Nano (450M, 0.9 GB) by default for laptops, or the full 2B model (4.3 GB) on a desktop. The choice is saved in `settings.json` on each machine, so a studio and a laptop can differ, and `--model` overrides it for one launch.
 - **Custom Text Replacements (Overrides)**: Define literal or regex rules (case-sensitive, whole-word, multi-word phrases, `\n` line breaks), reorder rules, import/export JSON, and preview changes with the built-in Override Tester.
 - **Non-Focus-Stealing Floating Overlay**: Always-on-top HUD showing recording status, elapsed timer, live audio level waveform, and transcribed text with applied-override badges without stealing focus from your editor or browser.
 - **Global Keyboard Shortcuts**: Customizable shortcuts handled directly by the overlay (macOS Carbon `RegisterEventHotKey`, Windows `RegisterHotKey`, Linux X11 `GlobalHotKeys`), plus an optional fast local CLI (`transcriber-ctl`) for scripting or Wayland compositors.
@@ -27,8 +28,8 @@ a check that proves the install works.
 You need on every system:
 
 - Python 3.11 or newer
-- 6 GB of free disk space
-- An internet connection. The first start downloads 912 MB of model weights, once.
+- 6 GB of free disk space (11 GB if you select the full 2B model)
+- An internet connection. The first start downloads 0.9 GB of model weights (Nano), or 4.3 GB for the full model, once.
 
 Windows has a one-click installer after you download the folder. Double-click
 `scripts\install-windows.bat`. It finds Python, creates the environment, installs everything,
@@ -102,8 +103,32 @@ transcriber
 Optional CLI flags:
 
 - `transcriber --no-preload` — defer loading the model until your first dictation
+- `transcriber --model full` — run with the full 2B model for this launch (`nano`, `full`, or any compatible Hugging Face id)
 - `transcriber --settings` — open the Settings window on launch
 - `transcriber --debug` — enable verbose logging
+
+### Choosing a speech model
+
+Both checkpoints share one architecture and one code path; the difference is size
+and accuracy. Figures below are measured with the app's own loader on an M-series
+Mac, at bfloat16. Pick per machine under **Settings → Audio & Model → Speech model**,
+or for one launch with `--model`.
+
+| Model | Parameters | Download | RAM while loaded | Best for |
+| --- | --- | --- | --- | --- |
+| `Cohere Transcribe 2 Nano` (default) | 450M | 0.9 GB | ~2.5 GB | Laptops, fastest dictation (0.18 s for a 9 s dictation on Apple Silicon) |
+| `Cohere Transcribe 2` | 2B | 4.3 GB | ~5 GB | Desktops with headroom; better sentence splitting and punctuation (0.34 s for the same 9 s) |
+
+The selection lives in `settings.json` in your per-user config directory, so it is
+per machine — run the full model on the studio and Nano on the laptop without
+touching the same file. Switching models in Settings unloads the current one and
+loads the other without a restart; the download happens on the first dictation
+after the switch, and both stay in the Hugging Face cache. Type any compatible
+Hugging Face id under **Custom** if you want a checkpoint that is not listed.
+
+Removing the model cache (`~/.cache/huggingface`) reclaims whichever model you
+downloaded, and `python scripts/verify_model.py --model full` proves a checkpoint
+downloads and transcribes before you rely on it.
 
 ### Default Shortcuts
 

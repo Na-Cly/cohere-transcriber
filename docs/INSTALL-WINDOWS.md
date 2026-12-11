@@ -6,9 +6,9 @@ This guide installs Cohere Transcriber on Windows 10 or Windows 11, 64-bit. It t
 You need:
 
 - Windows 10 or Windows 11, 64-bit
-- 6 GB of free disk space
+- 6 GB of free disk space (11 GB if you pick the full 2B model)
 - An internet connection. The first start downloads the model once.
-- About 912 MB of extra download for the model
+- About 0.9 GB of extra download for the model (4.3 GB for the full 2B model)
 
 The installer script does every command for you. Read the messages it prints. If a step fails, the
 script prints the reason and the fix.
@@ -90,7 +90,7 @@ If Windows shows a blue box "Windows protected your PC", click **More info**, th
 Double-click **run-windows.bat** in the project folder. A small floating bar appears at the top of
 the screen, and an icon appears in the system tray.
 
-The first start downloads 912 MB of model weights. The bar shows the download. Wait for the word
+The first start downloads 0.9 GB of model weights (Nano). The bar shows the download. Wait for the word
 **Ready**.
 
 Press **Ctrl+Alt+Space**, say one sentence, and press it again. Your words appear in the
@@ -140,7 +140,8 @@ run the check again.
 
 1. Delete the `cohere-transcriber-main` folder.
 2. Optional: delete `%APPDATA%\cohere-transcriber` to remove your settings and your replacement list.
-3. Optional: delete `%USERPROFILE%\.cache\huggingface` to remove the 912 MB model.
+3. Optional: delete `%USERPROFILE%\.cache\huggingface` to remove the downloaded model (0.9 GB, or
+   4.3 GB with the full model).
 
 ## If something goes wrong
 
