@@ -10,7 +10,7 @@ Speak naturally, toggle off, and your words are transcribed locally, passed thro
 - **Custom Text Replacements (Overrides)**: Define literal or regex rules (case-sensitive, whole-word, multi-word phrases, `\n` line breaks), reorder rules, import/export JSON, and preview changes with the built-in Override Tester.
 - **Non-Focus-Stealing Floating Overlay**: Always-on-top HUD showing recording status, elapsed timer, live audio level waveform, and transcribed text with applied-override badges without stealing focus from your editor or browser.
 - **Global Keyboard Shortcuts**: Customizable shortcuts handled directly by the overlay (macOS Carbon `RegisterEventHotKey`, Windows `RegisterHotKey`, Linux X11 `GlobalHotKeys`), plus an optional fast local CLI (`transcriber-ctl`) for scripting or Wayland compositors.
-- **Hide to Menu Bar / System Tray**: Hide the overlay with a shortcut (`Option+Shift+H` / `Alt+Shift+H`) or the `–` button while keeping an always-visible pulsing status icon in your menu bar / system tray.
+- **Hide to Menu Bar / System Tray**: Hide the overlay with a shortcut (`Control+Option+H` / `Ctrl+Alt+H`) or the `–` button while keeping an always-visible pulsing status icon in your menu bar / system tray.
 - **Cross-Platform Settings & Permission Checks**: Microphone selector with live input level meter, automatic first-run microphone permission prompting on macOS/Windows/Linux, and macOS Accessibility permission guidance.
 
 ## Install
@@ -101,9 +101,9 @@ All shortcuts can be customized or disabled under **Settings → Shortcuts**:
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
-| Toggle Dictation (Start / Stop) | `Option+Space` (`⌥Space`) | `Alt+Space` |
-| Cancel Dictation | `Option+Esc` (`⌥Esc`) | `Alt+Esc` |
-| Show / Hide Overlay | `Option+Shift+H` (`⌥⇧H`) | `Alt+Shift+H` |
+| Toggle Dictation (Start / Stop) | `Control+Option+Space` (`⌃⌥Space`) | `Ctrl+Alt+Space` |
+| Cancel Dictation | `Control+Option+Esc` (`⌃⌥Esc`) | `Ctrl+Alt+Esc` |
+| Show / Hide Overlay | `Control+Option+H` (`⌃⌥H`) | `Ctrl+Alt+H` |
 
 ### Optional CLI Control (`transcriber-ctl`)
 
@@ -118,6 +118,17 @@ transcriber-ctl overlay   # Show or hide the floating overlay
 transcriber-ctl status    # Print JSON status
 transcriber-ctl settings  # Open Settings window
 ```
+
+## Desktop shortcut
+
+Open **Settings**, then the **Audio & Model** tab, and click **Create Shortcut**. The app writes
+its own launcher:
+
+- Windows: a Start Menu entry, named "Cohere Transcriber".
+- macOS: `~/Applications/Cohere Transcriber.app`.
+- Linux: an application-menu entry, plus a Desktop copy when that folder exists.
+
+After that the app starts from the desktop, with no terminal.
 
 ## OS Permissions
 

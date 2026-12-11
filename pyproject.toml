@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cohere-transcriber"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform desktop dictation app with text replacement overlay powered by CohereLabs/cohere-transcribe-2.0-nano"
 readme = "README.md"
 requires-python = ">=3.11"

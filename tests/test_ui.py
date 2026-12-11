@@ -87,3 +87,40 @@ def test_tray_controller_updates_icon_and_overlay_toggle_label():
     assert not tray._pulse_timer.isActive()
     assert "Start Dictation" in tray._toggle_action.text()
     tray.hide()
+
+
+def test_create_shortcut_button_reports_the_path(monkeypatch, tmp_path):
+    """The button must show where the launcher went, and must not open a modal dialog in tests."""
+    _ensure_qapp()
+    from PySide6.QtWidgets import QMessageBox
+
+    import transcriber.ui.settings_dialog as dialog_module
+
+    written = tmp_path / "cohere-transcriber.desktop"
+    monkeypatch.setattr(dialog_module, "create_launcher", lambda: written)
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+
+    dialog = SettingsDialog(AppSettings())
+    dialog._create_launcher()
+    assert str(written) in dialog._launcher_status.text()
+    dialog.close()
+
+
+def test_create_shortcut_button_reports_a_failure(monkeypatch):
+    _ensure_qapp()
+    from PySide6.QtWidgets import QMessageBox
+
+    import transcriber.ui.settings_dialog as dialog_module
+
+    def boom():
+        raise dialog_module.LauncherError("no Start Menu folder")
+
+    monkeypatch.setattr(dialog_module, "create_launcher", boom)
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+
+    dialog = SettingsDialog(AppSettings())
+    dialog._create_launcher()
+    assert "no Start Menu folder" in dialog._launcher_status.text()
+    assert dialog._launcher_btn.isEnabled()
+    dialog.close()

@@ -34,12 +34,14 @@ from PySide6.QtWidgets import (
 
 from ..audio import AudioRecorder, list_microphones
 from ..config import (
+    SHORTCUT_DEFAULTS,
     SUPPORTED_LANGUAGES,
     AppSettings,
     ReplacementRule,
     export_rules,
     import_rules,
 )
+from ..launcher import LauncherError, create_launcher
 from ..permissions import (
     PermissionReport,
     PermissionStatus,
@@ -193,8 +195,46 @@ class SettingsDialog(QDialog):
         model_form.addRow("Overlay Opacity:", self._opacity_slider)
 
         layout.addWidget(model_group)
+
+        launcher_group = QGroupBox("Application Shortcut")
+        launcher_layout = QVBoxLayout(launcher_group)
+        launcher_row = QHBoxLayout()
+        self._launcher_btn = QPushButton("Create Shortcut")
+        self._launcher_btn.clicked.connect(self._create_launcher)
+        launcher_row.addWidget(self._launcher_btn)
+        launcher_row.addStretch(1)
+        launcher_layout.addLayout(launcher_row)
+
+        self._launcher_status = QLabel(
+            "Adds Cohere Transcriber to the Start Menu on Windows, to ~/Applications on macOS, "
+            "and to the application menu on Linux. No terminal needed after this."
+        )
+        self._launcher_status.setWordWrap(True)
+        self._launcher_status.setObjectName("MutedLabel")
+        launcher_layout.addWidget(self._launcher_status)
+        layout.addWidget(launcher_group)
+
         layout.addStretch(1)
         return page
+
+    def _create_launcher(self) -> None:
+        """Write the OS launcher and report the path, or the reason it failed."""
+        self._launcher_btn.setEnabled(False)
+        try:
+            path = create_launcher()
+        except LauncherError as error:
+            self._launcher_status.setText(f"Could not create the shortcut. {error}")
+            QMessageBox.warning(self, "Application Shortcut", str(error))
+            return
+        except Exception as error:  # never let a launcher problem close the dialog
+            self._launcher_status.setText(f"Could not create the shortcut. {error}")
+            QMessageBox.warning(self, "Application Shortcut", str(error))
+            return
+        finally:
+            self._launcher_btn.setEnabled(True)
+
+        self._launcher_status.setText(f"Shortcut created: {path}")
+        QMessageBox.information(self, "Application Shortcut", f"Shortcut created:\n{path}")
 
     # -----------------------------------------------------------------------
     # Tab 2: Text Replacements (Manual Overrides)
@@ -317,8 +357,9 @@ class SettingsDialog(QDialog):
         hk_form.addRow("", reset_row)
 
         hint = QLabel(
-            "Click any shortcut box and press your desired key combination (e.g. Option+Space / Alt+Space). "
-            "Shortcuts are consumed cleanly so no stray characters are typed into your active editor."
+            "Click any shortcut box and press your desired key combination. The defaults use three "
+            "keys, because two-key combinations clash with other apps. Avoid Ctrl+Alt plus a letter: "
+            "with an international keyboard layout that is AltGr and it types a character instead."
         )
         hint.setWordWrap(True)
         hint.setObjectName("MutedLabel")
@@ -374,9 +415,9 @@ class SettingsDialog(QDialog):
 
     def _reset_default_shortcuts(self) -> None:
         self._hotkeys_enabled_chk.setChecked(True)
-        self._toggle_key_edit.setKeySequence(_portable_to_qt_seq("Alt+Space"))
-        self._cancel_key_edit.setKeySequence(_portable_to_qt_seq("Alt+Escape"))
-        self._overlay_key_edit.setKeySequence(_portable_to_qt_seq("Alt+Shift+H"))
+        self._toggle_key_edit.setKeySequence(_portable_to_qt_seq(SHORTCUT_DEFAULTS["shortcut_toggle"]))
+        self._cancel_key_edit.setKeySequence(_portable_to_qt_seq(SHORTCUT_DEFAULTS["shortcut_cancel"]))
+        self._overlay_key_edit.setKeySequence(_portable_to_qt_seq(SHORTCUT_DEFAULTS["shortcut_overlay"]))
 
     # -----------------------------------------------------------------------
     # Tab 4: Cross-Platform Permissions

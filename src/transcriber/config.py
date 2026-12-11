@@ -13,6 +13,32 @@ from platformdirs import user_config_dir, user_runtime_dir
 
 from . import APP_NAME, DEFAULT_MODEL_ID
 
+# Default overlay shortcuts. Three keys, because Alt+Space alone is the Windows window menu
+# and clashes with many editors and window managers.
+# Do not use Ctrl+Alt plus a letter: on Windows and Linux with an international layout that
+# combination is AltGr, so the shortcut types a character instead of firing.
+SHORTCUT_DEFAULTS: dict[str, str] = {
+    "shortcut_toggle": "Ctrl+Alt+Space",
+    "shortcut_cancel": "Ctrl+Alt+Escape",
+    "shortcut_overlay": "Ctrl+Alt+H",
+}
+
+# Shortcuts written by version 0.1.0. A stored value that still equals one of these was never
+# chosen by the user, so load_settings upgrades it to the new default.
+LEGACY_SHORTCUT_DEFAULTS: dict[str, str] = {
+    "shortcut_toggle": "Alt+Space",
+    "shortcut_cancel": "Alt+Escape",
+    "shortcut_overlay": "Alt+Shift+H",
+}
+
+
+def upgrade_legacy_shortcut(field_name: str, value: str) -> str:
+    """Return the new default when value is an old default, else the value unchanged."""
+    legacy = LEGACY_SHORTCUT_DEFAULTS.get(field_name)
+    if legacy is not None and value.strip().lower() == legacy.lower():
+        return SHORTCUT_DEFAULTS[field_name]
+    return value
+
 SUPPORTED_LANGUAGES: dict[str, str] = {
     "en": "English",
     "auto": "Auto-detect (best for clips >= 4s)",
@@ -91,9 +117,9 @@ class AppSettings:
 
     # Overlay global keyboard shortcuts
     hotkeys_enabled: bool = True
-    shortcut_toggle: str = "Alt+Space"
-    shortcut_cancel: str = "Alt+Escape"
-    shortcut_overlay: str = "Alt+Shift+H"
+    shortcut_toggle: str = SHORTCUT_DEFAULTS["shortcut_toggle"]
+    shortcut_cancel: str = SHORTCUT_DEFAULTS["shortcut_cancel"]
+    shortcut_overlay: str = SHORTCUT_DEFAULTS["shortcut_overlay"]
 
     # Audio input
     microphone_name: str = ""  # Empty means system default input device
@@ -156,9 +182,15 @@ class AppSettings:
             transcript_mode=str(data.get("transcript_mode", "clean")),
             device=str(data.get("device", "auto")),
             hotkeys_enabled=bool(data.get("hotkeys_enabled", True)),
-            shortcut_toggle=str(data.get("shortcut_toggle", "Alt+Space")),
-            shortcut_cancel=str(data.get("shortcut_cancel", "Alt+Escape")),
-            shortcut_overlay=str(data.get("shortcut_overlay", "Alt+Shift+H")),
+            shortcut_toggle=upgrade_legacy_shortcut(
+                "shortcut_toggle", str(data.get("shortcut_toggle", SHORTCUT_DEFAULTS["shortcut_toggle"]))
+            ),
+            shortcut_cancel=upgrade_legacy_shortcut(
+                "shortcut_cancel", str(data.get("shortcut_cancel", SHORTCUT_DEFAULTS["shortcut_cancel"]))
+            ),
+            shortcut_overlay=upgrade_legacy_shortcut(
+                "shortcut_overlay", str(data.get("shortcut_overlay", SHORTCUT_DEFAULTS["shortcut_overlay"]))
+            ),
             microphone_name=str(data.get("microphone_name", "")),
             injection_method=str(data.get("injection_method", "auto")),
             append_trailing_space=bool(data.get("append_trailing_space", True)),
