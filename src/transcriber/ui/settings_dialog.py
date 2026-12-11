@@ -1,0 +1,768 @@
+"""Cross-platform Settings dialog: Audio/Mic, Model, Text Replacements, Shortcuts, Permissions."""
+
+from __future__ import annotations
+
+import copy
+import shutil
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QKeySequence
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QKeySequenceEdit,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSlider,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..audio import AudioRecorder, list_microphones
+from ..config import (
+    SUPPORTED_LANGUAGES,
+    AppSettings,
+    ReplacementRule,
+    export_rules,
+    import_rules,
+)
+from ..permissions import (
+    PermissionReport,
+    PermissionStatus,
+    check_permissions,
+    open_os_accessibility_settings,
+    open_os_microphone_settings,
+    request_accessibility_permission,
+    request_microphone_permission,
+)
+from ..replacements import TextReplacementEngine, validate_rule
+from .styles import APP_STYLESHEET
+
+
+def _resolve_ctl_command() -> str:
+    """Return the most reliable command path for invoking `transcriber-ctl`."""
+    found = shutil.which("transcriber-ctl")
+    if found:
+        return found
+    candidate = Path(sys.executable).resolve().parent / (
+        "transcriber-ctl.exe" if sys.platform == "win32" else "transcriber-ctl"
+    )
+    if candidate.exists():
+        return str(candidate)
+    return f"{sys.executable} -m transcriber.ctl"
+
+
+class SettingsDialog(QDialog):
+    """Multi-tab cross-platform configuration window."""
+
+    settings_saved = Signal(object)  # emits AppSettings
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        *,
+        ipc_endpoint: str = "",
+        hotkey_status: dict[str, str] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("SettingsRoot")
+        self.setWindowTitle("Cohere Transcriber — Settings")
+        self.setMinimumSize(760, 560)
+        self.setStyleSheet(APP_STYLESHEET)
+
+        self._settings = copy.deepcopy(settings)
+        self._ipc_endpoint = ipc_endpoint
+        self._hotkey_status = dict(hotkey_status or {})
+        self._test_recorder: AudioRecorder | None = None
+        self._test_level = 0.0
+        self._level_timer = QTimer(self)
+        self._level_timer.setInterval(50)
+        self._level_timer.timeout.connect(self._refresh_mic_meter)
+
+        self._build_ui()
+        self._load_into_widgets()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(12)
+
+        self._tabs = QTabWidget(self)
+        self._tabs.addTab(self._build_general_tab(), "Audio && Model")
+        self._tabs.addTab(self._build_replacements_tab(), "Text Replacements")
+        self._tabs.addTab(self._build_shortcuts_tab(), "Shortcuts")
+        self._tabs.addTab(self._build_permissions_tab(), "Permissions")
+        root.addWidget(self._tabs, stretch=1)
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        footer.addWidget(cancel_btn)
+
+        save_btn = QPushButton("Save Settings")
+        save_btn.setObjectName("PrimaryButton")
+        save_btn.clicked.connect(self._on_save)
+        footer.addWidget(save_btn)
+        root.addLayout(footer)
+
+    # -----------------------------------------------------------------------
+    # Tab 1: Audio & Model
+    # -----------------------------------------------------------------------
+
+    def _build_general_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(10)
+
+        mic_group = QGroupBox("Microphone Input")
+        mic_form = QFormLayout(mic_group)
+
+        mic_row = QHBoxLayout()
+        self._mic_combo = QComboBox()
+        mic_row.addWidget(self._mic_combo, stretch=1)
+
+        refresh_btn = QPushButton("Refresh")
+        refresh_btn.clicked.connect(self._populate_microphones)
+        mic_row.addWidget(refresh_btn)
+
+        self._mic_test_btn = QPushButton("Test Mic")
+        self._mic_test_btn.setCheckable(True)
+        self._mic_test_btn.toggled.connect(self._toggle_mic_test)
+        mic_row.addWidget(self._mic_test_btn)
+        mic_form.addRow("Microphone:", mic_row)
+
+        self._mic_meter = QProgressBar()
+        self._mic_meter.setRange(0, 100)
+        self._mic_meter.setValue(0)
+        self._mic_meter.setTextVisible(False)
+        mic_form.addRow("Input Level:", self._mic_meter)
+        layout.addWidget(mic_group)
+
+        model_group = QGroupBox("Cohere Transcribe 2 Nano & Text Injection")
+        model_form = QFormLayout(model_group)
+
+        self._lang_combo = QComboBox()
+        for code, label in SUPPORTED_LANGUAGES.items():
+            self._lang_combo.addItem(f"{label} ({code})", code)
+        model_form.addRow("Language:", self._lang_combo)
+
+        self._transcript_mode_combo = QComboBox()
+        self._transcript_mode_combo.addItem("Clean — strips fillers like 'uh' (recommended for dictation)", "clean")
+        self._transcript_mode_combo.addItem("Verbatim — keeps fillers and repetitions as spoken", "verbatim")
+        model_form.addRow("Transcript Style:", self._transcript_mode_combo)
+
+        self._device_combo = QComboBox()
+        self._device_combo.addItem("Auto (CUDA / Apple MPS / CPU)", "auto")
+        self._device_combo.addItem("Apple Silicon (MPS)", "mps")
+        self._device_combo.addItem("NVIDIA GPU (CUDA)", "cuda")
+        self._device_combo.addItem("CPU", "cpu")
+        model_form.addRow("Compute Device:", self._device_combo)
+
+        self._injection_combo = QComboBox()
+        self._injection_combo.addItem("Auto (recommended — Unicode-safe typing)", "auto")
+        self._injection_combo.addItem("Clipboard Paste (preserves clipboard, best for all 14 languages)", "paste")
+        self._injection_combo.addItem("Direct Keystrokes (best for terminals)", "keystrokes")
+        model_form.addRow("Typing Method:", self._injection_combo)
+
+        opts_row = QHBoxLayout()
+        self._trailing_space_chk = QCheckBox("Append trailing space after utterances")
+        self._hide_idle_chk = QCheckBox("Hide floating overlay while idle")
+        opts_row.addWidget(self._trailing_space_chk)
+        opts_row.addWidget(self._hide_idle_chk)
+        model_form.addRow("Behavior:", opts_row)
+
+        self._opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self._opacity_slider.setRange(50, 100)
+        model_form.addRow("Overlay Opacity:", self._opacity_slider)
+
+        layout.addWidget(model_group)
+        layout.addStretch(1)
+        return page
+
+    # -----------------------------------------------------------------------
+    # Tab 2: Text Replacements (Manual Overrides)
+    # -----------------------------------------------------------------------
+
+    def _build_replacements_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(10)
+
+        hint = QLabel(
+            "Define manual overrides that replace text returned by Cohere Transcribe 2 Nano. "
+            "Use \\n in the Replace With column to insert line breaks."
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("MutedLabel")
+        layout.addWidget(hint)
+
+        toolbar = QHBoxLayout()
+        add_btn = QPushButton("+ Add Rule")
+        add_btn.setObjectName("PrimaryButton")
+        add_btn.clicked.connect(self._add_rule_row)
+        toolbar.addWidget(add_btn)
+
+        del_btn = QPushButton("Delete Selected")
+        del_btn.setObjectName("DangerButton")
+        del_btn.clicked.connect(self._delete_selected_rules)
+        toolbar.addWidget(del_btn)
+
+        up_btn = QPushButton("Move Up")
+        up_btn.clicked.connect(lambda: self._move_selected_rule(-1))
+        toolbar.addWidget(up_btn)
+
+        down_btn = QPushButton("Move Down")
+        down_btn.clicked.connect(lambda: self._move_selected_rule(1))
+        toolbar.addWidget(down_btn)
+
+        toolbar.addStretch(1)
+
+        import_btn = QPushButton("Import JSON")
+        import_btn.clicked.connect(self._import_rules_dialog)
+        toolbar.addWidget(import_btn)
+
+        export_btn = QPushButton("Export JSON")
+        export_btn.clicked.connect(self._export_rules_dialog)
+        toolbar.addWidget(export_btn)
+        layout.addLayout(toolbar)
+
+        self._rules_table = QTableWidget(0, 6)
+        self._rules_table.setHorizontalHeaderLabels(
+            ["On", "Spoken Trigger / Pattern", "Replace With", "Case", "Whole Word", "Regex"]
+        )
+        self._rules_table.setAlternatingRowColors(True)
+        self._rules_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        header = self._rules_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self._rules_table.itemChanged.connect(self._update_override_tester)
+        layout.addWidget(self._rules_table, stretch=1)
+
+        tester_group = QGroupBox("Override Tester")
+        tester_layout = QVBoxLayout(tester_group)
+
+        self._test_input = QLineEdit()
+        self._test_input.setPlaceholderText(
+            "Type sample model output here (e.g. 'hello cohere transcribe new line world') to preview overrides..."
+        )
+        self._test_input.textChanged.connect(self._update_override_tester)
+        tester_layout.addWidget(self._test_input)
+
+        self._test_output = QLabel("Preview output will appear here.")
+        self._test_output.setWordWrap(True)
+        self._test_output.setObjectName("CodeBlock")
+        tester_layout.addWidget(self._test_output)
+        layout.addWidget(tester_group)
+
+        return page
+
+    # -----------------------------------------------------------------------
+    # Tab 3: Overlay Keyboard Shortcuts (+ Optional External CLI Control)
+    # -----------------------------------------------------------------------
+
+    def _build_shortcuts_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(10)
+
+        hk_group = QGroupBox("Overlay Global Keyboard Shortcuts")
+        hk_form = QFormLayout(hk_group)
+
+        self._hotkeys_enabled_chk = QCheckBox(
+            "Handle global keyboard shortcuts in the overlay (works from any app)"
+        )
+        hk_form.addRow(self._hotkeys_enabled_chk)
+
+        self._toggle_key_edit = QKeySequenceEdit()
+        self._toggle_key_edit.setMaximumSequenceLength(1)
+        toggle_row = self._make_shortcut_row(self._toggle_key_edit, "toggle")
+        hk_form.addRow("Toggle Dictation (Start / Stop):", toggle_row)
+
+        self._cancel_key_edit = QKeySequenceEdit()
+        self._cancel_key_edit.setMaximumSequenceLength(1)
+        cancel_row = self._make_shortcut_row(self._cancel_key_edit, "cancel")
+        hk_form.addRow("Cancel Dictation:", cancel_row)
+
+        self._overlay_key_edit = QKeySequenceEdit()
+        self._overlay_key_edit.setMaximumSequenceLength(1)
+        overlay_row = self._make_shortcut_row(self._overlay_key_edit, "overlay")
+        hk_form.addRow("Show / Hide Overlay:", overlay_row)
+
+        reset_row = QHBoxLayout()
+        reset_btn = QPushButton("Reset Default Shortcuts")
+        reset_btn.clicked.connect(self._reset_default_shortcuts)
+        reset_row.addWidget(reset_btn)
+        reset_row.addStretch(1)
+        hk_form.addRow("", reset_row)
+
+        hint = QLabel(
+            "Click any shortcut box and press your desired key combination (e.g. Option+Space / Alt+Space). "
+            "Shortcuts are consumed cleanly so no stray characters are typed into your active editor."
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("MutedLabel")
+        hk_form.addRow(hint)
+        layout.addWidget(hk_group)
+
+        ctl_cmd = _resolve_ctl_command()
+        cmd_group = QGroupBox("Optional External CLI Control (for Scripting / Wayland)")
+        cmd_layout = QVBoxLayout(cmd_group)
+
+        for title, full_cmd in (
+            ("Toggle Dictation ON / OFF:", f"{ctl_cmd} toggle"),
+            ("Show / Hide Overlay:", f"{ctl_cmd} overlay"),
+            ("Check Status (JSON):", f"{ctl_cmd} status"),
+        ):
+            cmd_layout.addWidget(QLabel(title))
+            row = QHBoxLayout()
+            line = QLineEdit(full_cmd)
+            line.setReadOnly(True)
+            row.addWidget(line, stretch=1)
+            copy_btn = QPushButton("Copy")
+            copy_btn.clicked.connect(lambda _checked=False, text=full_cmd: self._copy_text(text))
+            row.addWidget(copy_btn)
+            cmd_layout.addLayout(row)
+
+        ipc_label = QLabel(
+            f"Local IPC Endpoint: {self._ipc_endpoint or '127.0.0.1 (auto)'} • Authenticated via 0600 runtime token"
+        )
+        ipc_label.setObjectName("MutedLabel")
+        cmd_layout.addWidget(ipc_label)
+        layout.addWidget(cmd_group)
+        layout.addStretch(1)
+        return page
+
+    def _make_shortcut_row(self, editor: QKeySequenceEdit, action_key: str) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.addWidget(editor, stretch=1)
+
+        clear_btn = QPushButton("Clear")
+        clear_btn.setFixedWidth(64)
+        clear_btn.clicked.connect(editor.clear)
+        row.addWidget(clear_btn)
+
+        status_text = self._hotkey_status.get(action_key, "")
+        status_label = QLabel(status_text)
+        status_label.setObjectName("MutedLabel")
+        if status_text == "Active":
+            status_label.setStyleSheet("color: #4ADE80; font-size: 12px; font-weight: 600;")
+        elif status_text:
+            status_label.setStyleSheet("color: #FCA5A5; font-size: 12px;")
+        row.addWidget(status_label)
+        return row
+
+    def _reset_default_shortcuts(self) -> None:
+        self._hotkeys_enabled_chk.setChecked(True)
+        self._toggle_key_edit.setKeySequence(_portable_to_qt_seq("Alt+Space"))
+        self._cancel_key_edit.setKeySequence(_portable_to_qt_seq("Alt+Escape"))
+        self._overlay_key_edit.setKeySequence(_portable_to_qt_seq("Alt+Shift+H"))
+
+    # -----------------------------------------------------------------------
+    # Tab 4: Cross-Platform Permissions
+    # -----------------------------------------------------------------------
+
+    def _build_permissions_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+
+        mic_group = QGroupBox("Microphone Permission (All Operating Systems)")
+        mic_layout = QVBoxLayout(mic_group)
+
+        self._mic_perm_status = QLabel("Checking...")
+        self._mic_perm_status.setWordWrap(True)
+        mic_layout.addWidget(self._mic_perm_status)
+
+        mic_btns = QHBoxLayout()
+        req_mic_btn = QPushButton("Request Microphone Permission")
+        req_mic_btn.setObjectName("PrimaryButton")
+        req_mic_btn.clicked.connect(self._on_request_mic_permission)
+        mic_btns.addWidget(req_mic_btn)
+
+        open_mic_btn = QPushButton("Open OS Microphone Settings")
+        open_mic_btn.clicked.connect(open_os_microphone_settings)
+        mic_btns.addWidget(open_mic_btn)
+        mic_btns.addStretch(1)
+        mic_layout.addLayout(mic_btns)
+        layout.addWidget(mic_group)
+
+        ax_group = QGroupBox("Typing / Accessibility Permission")
+        ax_layout = QVBoxLayout(ax_group)
+        self._ax_perm_status = QLabel("Checking...")
+        self._ax_perm_status.setWordWrap(True)
+        ax_layout.addWidget(self._ax_perm_status)
+
+        if sys.platform == "darwin":
+            ax_btns = QHBoxLayout()
+            req_ax_btn = QPushButton("Prompt macOS Accessibility")
+            req_ax_btn.clicked.connect(self._on_request_accessibility)
+            ax_btns.addWidget(req_ax_btn)
+
+            open_ax_btn = QPushButton("Open macOS Accessibility Settings")
+            open_ax_btn.clicked.connect(open_os_accessibility_settings)
+            ax_btns.addWidget(open_ax_btn)
+            ax_btns.addStretch(1)
+            ax_layout.addLayout(ax_btns)
+
+        layout.addWidget(ax_group)
+
+        recheck_btn = QPushButton("Re-check Permissions Now")
+        recheck_btn.clicked.connect(self.refresh_permissions_view)
+        layout.addWidget(recheck_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch(1)
+        return page
+
+    # -----------------------------------------------------------------------
+    # Data Loading & Saving
+    # -----------------------------------------------------------------------
+
+    def _load_into_widgets(self) -> None:
+        self._populate_microphones()
+        self._select_combo_data(self._lang_combo, self._settings.language)
+        self._select_combo_data(self._transcript_mode_combo, self._settings.transcript_mode)
+        self._select_combo_data(self._device_combo, self._settings.device)
+        self._select_combo_data(self._injection_combo, self._settings.injection_method)
+        self._trailing_space_chk.setChecked(self._settings.append_trailing_space)
+        self._hide_idle_chk.setChecked(self._settings.hide_overlay_when_idle)
+        self._opacity_slider.setValue(int(round(self._settings.overlay_opacity * 100)))
+
+        self._hotkeys_enabled_chk.setChecked(self._settings.hotkeys_enabled)
+        self._toggle_key_edit.setKeySequence(_portable_to_qt_seq(self._settings.shortcut_toggle))
+        self._cancel_key_edit.setKeySequence(_portable_to_qt_seq(self._settings.shortcut_cancel))
+        self._overlay_key_edit.setKeySequence(_portable_to_qt_seq(self._settings.shortcut_overlay))
+
+        self._populate_rules_table(self._settings.replacements)
+        self.refresh_permissions_view()
+
+    def _populate_microphones(self) -> None:
+        current = self._mic_combo.currentData() if self._mic_combo.count() > 0 else self._settings.microphone_name
+        self._mic_combo.clear()
+        self._mic_combo.addItem("System Default Microphone", "")
+        for dev in list_microphones():
+            suffix = " (Default)" if dev.is_default else ""
+            self._mic_combo.addItem(f"{dev.name}{suffix}", dev.name)
+        self._select_combo_data(self._mic_combo, current or "")
+
+    @staticmethod
+    def _select_combo_data(combo: QComboBox, value: str) -> None:
+        idx = combo.findData(value)
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+
+    def _populate_rules_table(self, rules: list[ReplacementRule]) -> None:
+        self._rules_table.blockSignals(True)
+        self._rules_table.setRowCount(0)
+        for rule in rules:
+            self._append_rule_row(rule)
+        self._rules_table.blockSignals(False)
+        self._update_override_tester()
+
+    def _append_rule_row(self, rule: ReplacementRule) -> None:
+        row = self._rules_table.rowCount()
+        self._rules_table.insertRow(row)
+
+        enabled_item = QTableWidgetItem()
+        enabled_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        enabled_item.setCheckState(Qt.CheckState.Checked if rule.enabled else Qt.CheckState.Unchecked)
+        self._rules_table.setItem(row, 0, enabled_item)
+
+        self._rules_table.setItem(row, 1, QTableWidgetItem(rule.source))
+        self._rules_table.setItem(row, 2, QTableWidgetItem(_encode_escapes(rule.replacement)))
+
+        for col, flag in ((3, rule.case_sensitive), (4, rule.whole_word), (5, rule.is_regex)):
+            item = QTableWidgetItem()
+            item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            item.setCheckState(Qt.CheckState.Checked if flag else Qt.CheckState.Unchecked)
+            self._rules_table.setItem(row, col, item)
+
+    def _collect_rules_from_table(self, *, strict: bool = False) -> list[ReplacementRule]:
+        rules: list[ReplacementRule] = []
+        for row in range(self._rules_table.rowCount()):
+            enabled_item = self._rules_table.item(row, 0)
+            src_item = self._rules_table.item(row, 1)
+            rep_item = self._rules_table.item(row, 2)
+            case_item = self._rules_table.item(row, 3)
+            word_item = self._rules_table.item(row, 4)
+            regex_item = self._rules_table.item(row, 5)
+
+            source = (src_item.text() if src_item else "").strip()
+            replacement = _decode_escapes(rep_item.text() if rep_item else "")
+            if not source:
+                continue
+
+            rule = ReplacementRule(
+                source=source,
+                replacement=replacement,
+                enabled=(enabled_item.checkState() == Qt.CheckState.Checked) if enabled_item else True,
+                case_sensitive=(case_item.checkState() == Qt.CheckState.Checked) if case_item else False,
+                whole_word=(word_item.checkState() == Qt.CheckState.Checked) if word_item else True,
+                is_regex=(regex_item.checkState() == Qt.CheckState.Checked) if regex_item else False,
+            )
+            error = validate_rule(rule)
+            if error is not None:
+                if strict:
+                    raise ValueError(f"Row {row + 1} ('{source}'): {error}")
+                continue
+            rules.append(rule)
+        return rules
+
+    def _add_rule_row(self) -> None:
+        self._rules_table.blockSignals(True)
+        self._append_rule_row(ReplacementRule(source="spoken phrase", replacement="Replacement"))
+        self._rules_table.blockSignals(False)
+        last_row = self._rules_table.rowCount() - 1
+        self._rules_table.selectRow(last_row)
+        self._rules_table.editItem(self._rules_table.item(last_row, 1))
+        self._update_override_tester()
+
+    def _delete_selected_rules(self) -> None:
+        selected = sorted({idx.row() for idx in self._rules_table.selectedIndexes()}, reverse=True)
+        for row in selected:
+            self._rules_table.removeRow(row)
+        self._update_override_tester()
+
+    def _move_selected_rule(self, delta: int) -> None:
+        row = self._rules_table.currentRow()
+        target = row + delta
+        if row < 0 or target < 0 or target >= self._rules_table.rowCount():
+            return
+        rules = self._collect_rules_from_table(strict=False)
+        if row >= len(rules) or target >= len(rules):
+            return
+        rules[row], rules[target] = rules[target], rules[row]
+        self._populate_rules_table(rules)
+        self._rules_table.selectRow(target)
+
+    def _import_rules_dialog(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Import Text Replacement Rules", "", "JSON Files (*.json)"
+        )
+        if not file_path:
+            return
+        try:
+            loaded = import_rules(Path(file_path))
+        except Exception as exc:
+            QMessageBox.warning(self, "Import Failed", str(exc))
+            return
+        existing = self._collect_rules_from_table(strict=False)
+        self._populate_rules_table(existing + loaded)
+
+    def _export_rules_dialog(self) -> None:
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Export Text Replacement Rules", "overrides.json", "JSON Files (*.json)"
+        )
+        if not file_path:
+            return
+        try:
+            rules = self._collect_rules_from_table(strict=True)
+            export_rules(rules, Path(file_path))
+        except Exception as exc:
+            QMessageBox.warning(self, "Export Failed", str(exc))
+
+    def _update_override_tester(self) -> None:
+        sample = self._test_input.text()
+        if not sample:
+            self._test_output.setText("Preview output will appear here.")
+            return
+        rules = self._collect_rules_from_table(strict=False)
+        engine = TextReplacementEngine(rules)
+        result = engine.apply(sample)
+        display = result.text.replace("\n", "↵\n")
+        if result.applied:
+            self._test_output.setText(f"{display}\n\n[{len(result.applied)} override(s) applied]")
+        else:
+            self._test_output.setText(f"{display}\n\n[No overrides matched]")
+
+    # -----------------------------------------------------------------------
+    # Mic Test & Permissions
+    # -----------------------------------------------------------------------
+
+    def _toggle_mic_test(self, checked: bool) -> None:
+        if checked:
+            mic_name = str(self._mic_combo.currentData() or "")
+            self._test_level = 0.0
+            try:
+                self._test_recorder = AudioRecorder(
+                    microphone_name=mic_name,
+                    on_level=self._on_test_level,
+                )
+                self._test_recorder.start()
+                self._level_timer.start()
+                self._mic_test_btn.setText("Stop Test")
+            except Exception as exc:
+                self._mic_test_btn.setChecked(False)
+                QMessageBox.warning(self, "Microphone Test Failed", str(exc))
+        else:
+            self._stop_mic_test()
+
+    def _on_test_level(self, rms: float) -> None:
+        self._test_level = rms
+
+    def _refresh_mic_meter(self) -> None:
+        val = int(min(100, round(self._test_level * 450)))
+        self._mic_meter.setValue(val)
+
+    def _stop_mic_test(self) -> None:
+        self._level_timer.stop()
+        if self._test_recorder is not None:
+            self._test_recorder.stop()
+            self._test_recorder = None
+        self._mic_meter.setValue(0)
+        self._mic_test_btn.setText("Test Mic")
+
+    def refresh_permissions_view(self, report: PermissionReport | None = None) -> None:
+        rep = report or check_permissions()
+        self._mic_perm_status.setText(
+            f"Platform: {rep.platform}   |   Status: {rep.microphone.value.upper()}\n{rep.detail}"
+        )
+        if rep.platform == "macOS":
+            ax_detail = (
+                "Accessibility permission granted — text can be typed into any focused app."
+                if rep.accessibility == PermissionStatus.GRANTED
+                else "macOS requires Accessibility permission for typing/pasting into other apps."
+            )
+            self._ax_perm_status.setText(f"Status: {rep.accessibility.value.upper()}\n{ax_detail}")
+        else:
+            self._ax_perm_status.setText(
+                f"Platform: {rep.platform} — No extra accessibility permission required."
+            )
+
+    def _on_request_mic_permission(self) -> None:
+        report = request_microphone_permission()
+        self.refresh_permissions_view(report)
+        if report.microphone != PermissionStatus.GRANTED:
+            reply = QMessageBox.warning(
+                self,
+                "Microphone Access Needed",
+                f"{report.detail}\n\nWould you like to open your OS Microphone Privacy settings now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                open_os_microphone_settings()
+
+    def _on_request_accessibility(self) -> None:
+        request_accessibility_permission()
+        self.refresh_permissions_view()
+
+    def select_tab(self, index: int) -> None:
+        self._tabs.setCurrentIndex(index)
+
+    @staticmethod
+    def _copy_text(text: str) -> None:
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(text)
+
+    def _on_save(self) -> None:
+        self._stop_mic_test()
+        try:
+            rules = self._collect_rules_from_table(strict=True)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid Replacement Rule", str(exc))
+            self._tabs.setCurrentIndex(1)
+            return
+
+        updated = copy.deepcopy(self._settings)
+        updated.microphone_name = str(self._mic_combo.currentData() or "")
+        updated.language = str(self._lang_combo.currentData() or "en")
+        updated.transcript_mode = str(self._transcript_mode_combo.currentData() or "clean")
+        updated.device = str(self._device_combo.currentData() or "auto")
+        updated.injection_method = str(self._injection_combo.currentData() or "auto")
+        updated.append_trailing_space = self._trailing_space_chk.isChecked()
+        updated.hide_overlay_when_idle = self._hide_idle_chk.isChecked()
+        updated.overlay_opacity = self._opacity_slider.value() / 100.0
+        updated.hotkeys_enabled = self._hotkeys_enabled_chk.isChecked()
+        updated.shortcut_toggle = _qt_seq_to_portable(self._toggle_key_edit.keySequence())
+        updated.shortcut_cancel = _qt_seq_to_portable(self._cancel_key_edit.keySequence())
+        updated.shortcut_overlay = _qt_seq_to_portable(self._overlay_key_edit.keySequence())
+        updated.replacements = rules
+        updated.validate()
+
+        self._settings = updated
+        self.settings_saved.emit(updated)
+        self.accept()
+
+    def closeEvent(self, event) -> None:  # noqa: ANN001, N802
+        self._stop_mic_test()
+        super().closeEvent(event)
+
+
+def _swap_mac_ctrl_meta(spec: str) -> str:
+    """Qt maps Command <-> Ctrl and Control <-> Meta on macOS; swap so physical keys match."""
+    if sys.platform != "darwin" or not spec:
+        return spec
+    parts = [p.strip() for p in spec.split("+") if p.strip()]
+    swapped: list[str] = []
+    for p in parts:
+        low = p.lower()
+        if low == "ctrl":
+            swapped.append("Meta")
+        elif low == "meta":
+            swapped.append("Ctrl")
+        else:
+            swapped.append(p)
+    return "+".join(swapped)
+
+
+def _portable_to_qt_seq(spec: str) -> QKeySequence:
+    if not spec:
+        return QKeySequence()
+    return QKeySequence(_swap_mac_ctrl_meta(spec))
+
+
+def _qt_seq_to_portable(seq: QKeySequence) -> str:
+    raw = seq.toString(QKeySequence.SequenceFormat.PortableText).strip()
+    if not raw:
+        return ""
+    first = raw.split(",")[0].strip()
+    return _swap_mac_ctrl_meta(first)
+
+
+def _encode_escapes(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
+
+
+def _decode_escapes(text: str) -> str:
+    out: list[str] = []
+    idx = 0
+    length = len(text)
+    while idx < length:
+        ch = text[idx]
+        if ch == "\\" and idx + 1 < length:
+            nxt = text[idx + 1]
+            if nxt == "n":
+                out.append("\n")
+                idx += 2
+                continue
+            if nxt == "t":
+                out.append("\t")
+                idx += 2
+                continue
+            if nxt == "\\":
+                out.append("\\")
+                idx += 2
+                continue
+        out.append(ch)
+        idx += 1
+    return "".join(out)

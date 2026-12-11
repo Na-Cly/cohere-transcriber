@@ -1,0 +1,101 @@
+# Cohere Transcriber
+
+Cross-platform desktop dictation app with a floating text-replacement overlay powered by [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (450M-parameter Apache-2.0 ASR model supporting 14 languages).
+
+Speak naturally, toggle off, and your words are transcribed locally, passed through your custom text-replacement overrides, and typed directly into whichever window or text field currently has focus.
+
+## Features
+
+- **Local ASR with Cohere Transcribe 2 Nano**: Runs offline via Hugging Face `transformers>=5.27.0` with automatic `CUDA`, Apple Silicon `MPS` (native `bfloat16`), or `CPU` selection, plus `clean` (filler-free) or `verbatim` transcript modes across 14 languages.
+- **Custom Text Replacements (Overrides)**: Define literal or regex rules (case-sensitive, whole-word, multi-word phrases, `\n` line breaks), reorder rules, import/export JSON, and preview changes with the built-in Override Tester.
+- **Non-Focus-Stealing Floating Overlay**: Always-on-top HUD showing recording status, elapsed timer, live audio level waveform, and transcribed text with applied-override badges without stealing focus from your editor or browser.
+- **Global Keyboard Shortcuts**: Customizable shortcuts handled directly by the overlay (macOS Carbon `RegisterEventHotKey`, Windows `RegisterHotKey`, Linux X11 `GlobalHotKeys`), plus an optional fast local CLI (`transcriber-ctl`) for scripting or Wayland compositors.
+- **Hide to Menu Bar / System Tray**: Hide the overlay with a shortcut (`Option+Shift+H` / `Alt+Shift+H`) or the `–` button while keeping an always-visible pulsing status icon in your menu bar / system tray.
+- **Cross-Platform Settings & Permission Checks**: Microphone selector with live input level meter, automatic first-run microphone permission prompting on macOS/Windows/Linux, and macOS Accessibility permission guidance.
+
+## Requirements
+
+- Python **3.11+** (3.12 recommended)
+- [`uv`](https://docs.astral.sh/uv/) (recommended) or `pip`
+- ~1 GB disk space for the cached `CohereLabs/cohere-transcribe-2.0-nano` weights (downloaded automatically on first run from Hugging Face)
+
+## Installation
+
+### Using `uv` (Recommended)
+
+```bash
+uv venv --python=3.12
+source .venv/bin/activate        # macOS / Linux
+# .venv\Scripts\activate         # Windows
+
+uv pip install -e .
+```
+
+### Using `pip`
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate        # macOS / Linux
+# .venv\Scripts\activate         # Windows
+
+pip install -e .
+```
+
+## Usage
+
+Launch the desktop app:
+
+```bash
+transcriber
+```
+
+Optional CLI flags:
+
+- `transcriber --no-preload` — defer loading the model until your first dictation
+- `transcriber --settings` — open the Settings window on launch
+- `transcriber --debug` — enable verbose logging
+
+### Default Shortcuts
+
+All shortcuts can be customized or disabled under **Settings → Shortcuts**:
+
+| Action | macOS | Windows / Linux |
+| --- | --- | --- |
+| Toggle Dictation (Start / Stop) | `Option+Space` (`⌥Space`) | `Alt+Space` |
+| Cancel Dictation | `Option+Esc` (`⌥Esc`) | `Alt+Esc` |
+| Show / Hide Overlay | `Option+Shift+H` (`⌥⇧H`) | `Alt+Shift+H` |
+
+### Optional CLI Control (`transcriber-ctl`)
+
+For OS scripting or Wayland compositors (Hyprland, Sway, GNOME), the app also exposes an authenticated loopback IPC controller:
+
+```bash
+transcriber-ctl toggle    # Start or stop dictation
+transcriber-ctl start     # Start recording
+transcriber-ctl stop      # Stop recording, transcribe, and type
+transcriber-ctl cancel    # Cancel without typing
+transcriber-ctl overlay   # Show or hide the floating overlay
+transcriber-ctl status    # Print JSON status
+transcriber-ctl settings  # Open Settings window
+```
+
+## OS Permissions
+
+- **macOS**:
+  - **Microphone**: Requested automatically when needed.
+  - **Accessibility**: Required by macOS to type/paste into other applications (**System Settings → Privacy & Security → Accessibility**). If not yet enabled, transcribed text is copied to your clipboard as a fallback.
+- **Windows**:
+  - Ensure **Settings → Privacy & security → Microphone → Let desktop apps access your microphone** is enabled.
+- **Linux**:
+  - Requires a working PipeWire / PulseAudio / ALSA input device. On Wayland, installing `wtype` and `wl-clipboard` provides native typing/clipboard support.
+
+## Development & Tests
+
+```bash
+uv pip install -e ".[dev]"
+pytest -v
+```
+
+## License
+
+Apache-2.0
