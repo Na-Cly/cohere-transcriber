@@ -26,6 +26,7 @@ from .permissions import (
     request_accessibility_permission,
     request_microphone_permission,
 )
+from .postprocess import PostProcessor
 from .replacements import TextReplacementEngine
 from .session import DictationSession, SessionState, TranscriptPreview
 from .ui.overlay import DictationOverlay
@@ -91,11 +92,13 @@ class TranscriberApplication:
         )
         self._raw_injector = TextInjector(method=self._settings.injection_method)
         self._injector = _MainThreadInjector(self._raw_injector, self._bridge)
+        self._postprocessor = PostProcessor(self._settings.postprocess)
         self._session = DictationSession(
             self._settings,
             self._model,
             self._replacements,
             self._injector,
+            postprocessor=self._postprocessor,
             on_state_change=lambda st, detail: self._bridge.state_changed.emit(st, detail),
             on_level=lambda rms: self._bridge.level_updated.emit(rms),
             on_preview=lambda preview: self._bridge.preview_updated.emit(preview),
@@ -139,7 +142,7 @@ class TranscriberApplication:
         self._tray.toggle_requested.connect(self.toggle_dictation)
         self._tray.toggle_overlay_requested.connect(self.toggle_overlay_visibility)
         self._tray.settings_requested.connect(self.open_settings)
-        self._tray.permissions_requested.connect(lambda: self.open_settings(tab_index=3))
+        self._tray.permissions_requested.connect(lambda: self.open_settings(tab_index=4))
         self._tray.quit_requested.connect(self.shutdown)
 
     def start(self) -> None:
@@ -298,6 +301,11 @@ class TranscriberApplication:
                 "microphone": self._settings.microphone_name or "default",
                 "active_rules": sum(1 for r in self._settings.replacements if r.enabled),
                 "hotkeys_enabled": self._settings.hotkeys_enabled,
+                "ai_cleanup": {
+                    "enabled": self._settings.postprocess.enabled,
+                    "endpoint": self._settings.postprocess.base_url,
+                    "local": self._settings.postprocess.is_loopback,
+                },
             }
 
         self._bridge.ipc_command_received.emit(command, args)

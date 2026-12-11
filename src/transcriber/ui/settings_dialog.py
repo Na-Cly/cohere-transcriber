@@ -5,14 +5,17 @@ from __future__ import annotations
 import copy
 import shutil
 import sys
+import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -22,9 +25,11 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSlider,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -49,6 +54,14 @@ from ..permissions import (
     request_accessibility_permission,
     request_microphone_permission,
 )
+from ..postprocess import (
+    DEFAULT_SYSTEM_PROMPT,
+    PROVIDER_PRESETS,
+    PostProcessConfig,
+    PostProcessor,
+    PostProcessResult,
+    get_preset,
+)
 from ..replacements import TextReplacementEngine, validate_rule
 from .styles import APP_STYLESHEET
 
@@ -64,6 +77,18 @@ def _resolve_ctl_command() -> str:
     if candidate.exists():
         return str(candidate)
     return f"{sys.executable} -m transcriber.ctl"
+
+
+AI_TEST_SAMPLE = (
+    "so um i think we should move the release to friday — no wait, thursday, "
+    "and uh let me know if that works for you"
+)
+
+
+class _PostProcessProbe(QObject):
+    """Carries a Test-button result back from the worker thread to the GUI thread."""
+
+    finished = Signal(object)  # PostProcessResult
 
 
 class SettingsDialog(QDialog):
@@ -90,6 +115,9 @@ class SettingsDialog(QDialog):
         self._hotkey_status = dict(hotkey_status or {})
         self._test_recorder: AudioRecorder | None = None
         self._test_level = 0.0
+        self._probe_result = _PostProcessProbe(self)
+        self._probe_result.finished.connect(self._on_probe_finished)
+        self._probe_running = False
         self._level_timer = QTimer(self)
         self._level_timer.setInterval(50)
         self._level_timer.timeout.connect(self._refresh_mic_meter)
@@ -105,6 +133,7 @@ class SettingsDialog(QDialog):
         self._tabs = QTabWidget(self)
         self._tabs.addTab(self._build_general_tab(), "Audio && Model")
         self._tabs.addTab(self._build_replacements_tab(), "Text Replacements")
+        self._tabs.addTab(self._build_postprocess_tab(), "AI Cleanup")
         self._tabs.addTab(self._build_shortcuts_tab(), "Shortcuts")
         self._tabs.addTab(self._build_permissions_tab(), "Permissions")
         root.addWidget(self._tabs, stretch=1)
@@ -278,7 +307,247 @@ class SettingsDialog(QDialog):
         return page
 
     # -----------------------------------------------------------------------
-    # Tab 3: Overlay Keyboard Shortcuts (+ Optional External CLI Control)
+    # Tab 3: AI Cleanup (optional post-ASR pass)
+    # -----------------------------------------------------------------------
+
+    def _build_postprocess_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(10)
+
+        hint = QLabel(
+            "Optional second pass that fixes punctuation, casing, and names the speech model misheard. "
+            "It runs before your replacement rules, and if the endpoint errors, times out, or answers "
+            "with something implausible, the raw transcript is typed instead."
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("MutedLabel")
+        layout.addWidget(hint)
+
+        self._ai_enabled_chk = QCheckBox("Clean up each transcript with an AI model before typing")
+        self._ai_enabled_chk.toggled.connect(self._refresh_ai_summary)
+        layout.addWidget(self._ai_enabled_chk)
+
+        endpoint_group = QGroupBox("Endpoint")
+        endpoint_form = QFormLayout(endpoint_group)
+
+        self._ai_preset_combo = QComboBox()
+        for preset in PROVIDER_PRESETS:
+            self._ai_preset_combo.addItem(preset.label, preset.key)
+        self._ai_preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+        endpoint_form.addRow("Provider:", self._ai_preset_combo)
+
+        self._ai_preset_note = QLabel("")
+        self._ai_preset_note.setWordWrap(True)
+        self._ai_preset_note.setObjectName("MutedLabel")
+        endpoint_form.addRow("", self._ai_preset_note)
+
+        self._ai_base_url_edit = QLineEdit()
+        self._ai_base_url_edit.setPlaceholderText("http://127.0.0.1:8080/v1")
+        self._ai_base_url_edit.textChanged.connect(self._refresh_ai_summary)
+        endpoint_form.addRow("Base URL:", self._ai_base_url_edit)
+
+        self._ai_model_edit = QLineEdit()
+        self._ai_model_edit.setPlaceholderText("model id, exactly as the endpoint spells it")
+        self._ai_model_edit.textChanged.connect(self._refresh_ai_summary)
+        endpoint_form.addRow("Model:", self._ai_model_edit)
+
+        self._ai_key_edit = QLineEdit()
+        self._ai_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self._ai_key_edit.setPlaceholderText("optional — leave empty for a keyless local server")
+        self._ai_key_edit.setClearButtonEnabled(True)
+        self._ai_key_edit.textChanged.connect(self._refresh_ai_summary)
+        endpoint_form.addRow("API key:", self._ai_key_edit)
+
+        self._ai_key_env_edit = QLineEdit()
+        self._ai_key_env_edit.setPlaceholderText("e.g. OPENAI_API_KEY — wins over the key above")
+        self._ai_key_env_edit.textChanged.connect(self._refresh_ai_summary)
+        endpoint_form.addRow("API key env var:", self._ai_key_env_edit)
+
+        self._ai_timeout_spin = QDoubleSpinBox()
+        self._ai_timeout_spin.setRange(1.0, 60.0)
+        self._ai_timeout_spin.setSingleStep(1.0)
+        self._ai_timeout_spin.setDecimals(1)
+        self._ai_timeout_spin.setSuffix(" s")
+        endpoint_form.addRow("Timeout:", self._ai_timeout_spin)
+
+        self._ai_max_tokens_spin = QSpinBox()
+        self._ai_max_tokens_spin.setRange(0, 4096)
+        self._ai_max_tokens_spin.setSingleStep(64)
+        self._ai_max_tokens_spin.setSpecialValueText("Endpoint default")
+        endpoint_form.addRow("Max output tokens:", self._ai_max_tokens_spin)
+
+        key_note = QLabel(
+            "The key is stored in settings.json inside your user config directory, which is created "
+            "readable by your account only. Set the env var instead if you sync or share that file."
+        )
+        key_note.setWordWrap(True)
+        key_note.setObjectName("MutedLabel")
+        endpoint_form.addRow("", key_note)
+
+        layout.addWidget(endpoint_group)
+
+        prompt_group = QGroupBox("Prompt")
+        prompt_layout = QVBoxLayout(prompt_group)
+
+        self._ai_glossary_chk = QCheckBox(
+            "Include my replacement rules as a glossary, so the model prefers those spellings"
+        )
+        prompt_layout.addWidget(self._ai_glossary_chk)
+
+        self._ai_prompt_edit = QPlainTextEdit()
+        self._ai_prompt_edit.setMinimumHeight(120)
+        self._ai_prompt_edit.setPlaceholderText(DEFAULT_SYSTEM_PROMPT)
+        prompt_layout.addWidget(self._ai_prompt_edit, stretch=1)
+
+        prompt_row = QHBoxLayout()
+        reset_prompt_btn = QPushButton("Reset Prompt to Default")
+        reset_prompt_btn.clicked.connect(
+            lambda: self._ai_prompt_edit.setPlainText(DEFAULT_SYSTEM_PROMPT)
+        )
+        prompt_row.addWidget(reset_prompt_btn)
+        prompt_row.addStretch(1)
+        prompt_layout.addLayout(prompt_row)
+        layout.addWidget(prompt_group, stretch=1)
+
+        test_row = QHBoxLayout()
+        self._ai_test_btn = QPushButton("Test Endpoint")
+        self._ai_test_btn.clicked.connect(self._probe_ai)
+        test_row.addWidget(self._ai_test_btn)
+
+        self._ai_summary_label = QLabel("")
+        self._ai_summary_label.setWordWrap(True)
+        self._ai_summary_label.setObjectName("MutedLabel")
+        test_row.addWidget(self._ai_summary_label, stretch=1)
+        layout.addLayout(test_row)
+
+        self._ai_test_status = QLabel("")
+        self._ai_test_status.setWordWrap(True)
+        self._ai_test_status.setTextFormat(Qt.TextFormat.PlainText)
+        self._ai_test_status.setObjectName("CodeBlock")
+        self._ai_test_status.setVisible(False)
+        layout.addWidget(self._ai_test_status)
+
+        return page
+
+    def _on_preset_changed(self, _index: int) -> None:
+        key = str(self._ai_preset_combo.currentData() or "custom")
+        preset = get_preset(key)
+        if preset is None:
+            return
+        self._ai_base_url_edit.setText(preset.base_url)
+        self._ai_model_edit.setText(preset.model)
+        self._ai_key_env_edit.setText(preset.api_key_env)
+        self._ai_preset_note.setText(preset.note)
+        self._refresh_ai_summary()
+
+    def _refresh_ai_summary(self, *_args: object) -> None:
+        if not hasattr(self, "_ai_summary_label"):
+            return
+        try:
+            config = self._collect_postprocess_config(strict=False)
+            ready, reason = config.readiness()
+        except Exception:  # noqa: BLE001 - a half-typed URL must not break the dialog
+            return
+
+        if not self._ai_enabled_chk.isChecked():
+            text = "Off — transcripts never leave this machine."
+        elif not ready:
+            text = f"Needs attention before it can be saved: {reason}"
+        elif config.is_loopback:
+            text = f"Each dictation goes to {config.base_url} on this machine."
+        else:
+            host = urlsplit(config.base_url).hostname or config.base_url
+            text = f"Each dictation is sent to {host}. The audio itself is never sent, only the transcript."
+        self._ai_summary_label.setText(text)
+
+    def _probe_ai(self) -> None:
+        if self._probe_running:
+            return
+        config = self._collect_postprocess_config(strict=False)
+        config.enabled = True
+        processor = PostProcessor(config)
+        self._probe_running = True
+        self._ai_test_btn.setEnabled(False)
+        self._ai_test_btn.setText("Testing...")
+        self._ai_test_status.setVisible(True)
+        self._ai_test_status.setText(f"Sending a sample sentence to {config.base_url}...")
+
+        def _worker() -> None:
+            try:
+                result = processor.test_connection(AI_TEST_SAMPLE)
+            except Exception as exc:  # noqa: BLE001 - report, never crash the probe thread
+                result = PostProcessResult.unchanged(AI_TEST_SAMPLE, error=str(exc))
+            try:
+                self._probe_result.finished.emit(result)
+            except RuntimeError:
+                pass  # dialog closed while the request was in flight
+
+        threading.Thread(target=_worker, name="transcriber-ai-probe", daemon=True).start()
+
+    def _on_probe_finished(self, result: PostProcessResult | None) -> None:
+        self._probe_running = False
+        self._ai_test_btn.setEnabled(True)
+        self._ai_test_btn.setText("Test Endpoint")
+        if result is None:
+            self._ai_test_status.setText("No response.")
+            return
+        if result.error:
+            self._ai_test_status.setText(f"Failed: {result.error}")
+            self._ai_test_status.setStyleSheet("color: #FCA5A5;")
+            return
+        self._ai_test_status.setStyleSheet("color: #A7F3D0;")
+        self._ai_test_status.setText(f"OK in {result.elapsed_s:.2f} s -> {result.text}")
+
+    def _collect_postprocess_config(self, *, strict: bool = False) -> PostProcessConfig:
+        key = str(self._ai_preset_combo.currentData() or "custom")
+        config = copy.deepcopy(self._settings.postprocess)
+        config.enabled = self._ai_enabled_chk.isChecked()
+        config.preset = key
+        preset = get_preset(key)
+        if preset is not None:
+            config.style = preset.style
+        config.base_url = self._ai_base_url_edit.text().strip()
+        config.model = self._ai_model_edit.text().strip()
+        config.api_key = self._ai_key_edit.text().strip()
+        config.api_key_env = self._ai_key_env_edit.text().strip()
+        config.timeout_s = float(self._ai_timeout_spin.value())
+        config.max_output_tokens = int(self._ai_max_tokens_spin.value())
+        config.include_rules_as_glossary = self._ai_glossary_chk.isChecked()
+        config.system_prompt = self._ai_prompt_edit.toPlainText()
+        config.validate()
+        if strict and config.enabled:
+            ready, reason = config.readiness()
+            if not ready:
+                raise ValueError(reason)
+        return config
+
+    def _load_postprocess_into_widgets(self) -> None:
+        config = self._settings.postprocess
+        self._ai_enabled_chk.setChecked(config.enabled)
+
+        self._ai_preset_combo.blockSignals(True)
+        index = self._ai_preset_combo.findData(config.preset)
+        if index < 0:
+            index = self._ai_preset_combo.findData("custom")
+        self._ai_preset_combo.setCurrentIndex(max(0, index))
+        self._ai_preset_combo.blockSignals(False)
+
+        self._ai_base_url_edit.setText(config.base_url)
+        self._ai_model_edit.setText(config.model)
+        self._ai_key_edit.setText(config.api_key)
+        self._ai_key_env_edit.setText(config.api_key_env)
+        self._ai_timeout_spin.setValue(float(config.timeout_s))
+        self._ai_max_tokens_spin.setValue(int(config.max_output_tokens))
+        self._ai_glossary_chk.setChecked(config.include_rules_as_glossary)
+        self._ai_prompt_edit.setPlainText(config.system_prompt)
+
+        preset = get_preset(config.preset)
+        self._ai_preset_note.setText(preset.note if preset is not None else "")
+        self._refresh_ai_summary()
+
+    # -----------------------------------------------------------------------
+    # Tab 4: Overlay Keyboard Shortcuts (+ Optional External CLI Control)
     # -----------------------------------------------------------------------
 
     def _build_shortcuts_tab(self) -> QWidget:
@@ -379,7 +648,7 @@ class SettingsDialog(QDialog):
         self._overlay_key_edit.setKeySequence(_portable_to_qt_seq("Alt+Shift+H"))
 
     # -----------------------------------------------------------------------
-    # Tab 4: Cross-Platform Permissions
+    # Tab 5: Cross-Platform Permissions
     # -----------------------------------------------------------------------
 
     def _build_permissions_tab(self) -> QWidget:
@@ -453,6 +722,7 @@ class SettingsDialog(QDialog):
         self._overlay_key_edit.setKeySequence(_portable_to_qt_seq(self._settings.shortcut_overlay))
 
         self._populate_rules_table(self._settings.replacements)
+        self._load_postprocess_into_widgets()
         self.refresh_permissions_view()
 
     def _populate_microphones(self) -> None:
@@ -683,6 +953,17 @@ class SettingsDialog(QDialog):
             self._tabs.setCurrentIndex(1)
             return
 
+        try:
+            postprocess = self._collect_postprocess_config(strict=True)
+        except ValueError as exc:
+            QMessageBox.warning(
+                self,
+                "AI Cleanup Not Ready",
+                f"{exc}\n\nUncheck 'Clean up each transcript with an AI model' to save without it.",
+            )
+            self._tabs.setCurrentIndex(2)
+            return
+
         updated = copy.deepcopy(self._settings)
         updated.microphone_name = str(self._mic_combo.currentData() or "")
         updated.language = str(self._lang_combo.currentData() or "en")
@@ -696,6 +977,7 @@ class SettingsDialog(QDialog):
         updated.shortcut_toggle = _qt_seq_to_portable(self._toggle_key_edit.keySequence())
         updated.shortcut_cancel = _qt_seq_to_portable(self._cancel_key_edit.keySequence())
         updated.shortcut_overlay = _qt_seq_to_portable(self._overlay_key_edit.keySequence())
+        updated.postprocess = postprocess
         updated.replacements = rules
         updated.validate()
 
@@ -705,6 +987,10 @@ class SettingsDialog(QDialog):
 
     def closeEvent(self, event) -> None:  # noqa: ANN001, N802
         self._stop_mic_test()
+        try:
+            self._probe_result.finished.disconnect()
+        except (RuntimeError, TypeError):
+            pass
         super().closeEvent(event)
 
 
