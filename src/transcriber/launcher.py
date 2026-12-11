@@ -156,7 +156,7 @@ def linux_desktop_entry(command: list[str]) -> str:
         "[Desktop Entry]\n"
         "Type=Application\n"
         f"Name={LAUNCHER_NAME}\n"
-        "Comment=Local dictation with Cohere Transcribe 2 Nano\n"
+        "Comment=Local dictation with Cohere Transcribe 2\n"
         f"Exec={exec_line}\n"
         f"Icon={LINUX_ICON}\n"
         "Terminal=false\n"

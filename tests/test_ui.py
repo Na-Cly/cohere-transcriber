@@ -284,7 +284,6 @@ def test_settings_dialog_round_trips_the_transcript_timeout(monkeypatch):
     saved: list[AppSettings] = []
     dialog.settings_saved.connect(saved.append)
     dialog._on_save()
-
     assert saved and saved[0].overlay_text_timeout_s == 3.0
     dialog.close()
 
@@ -350,3 +349,110 @@ def test_update_result_offers_a_restart(monkeypatch):
     assert "a.py" in dialog._update_log.toPlainText()
     assert bool(restarted) is False  # only the button may emit, never the result handler
     dialog.close()
+
+
+def _ai_free_dialog(monkeypatch, settings=None) -> "SettingsDialog":
+    """A Settings dialog with the system probes stubbed out."""
+    _ensure_qapp()
+    from transcriber.permissions import PermissionReport, PermissionStatus
+    from transcriber.ui import settings_dialog
+
+    monkeypatch.setattr(settings_dialog, "list_microphones", lambda: [])
+    monkeypatch.setattr(
+        settings_dialog,
+        "check_permissions",
+        lambda: PermissionReport(
+            microphone=PermissionStatus.GRANTED,
+            accessibility=PermissionStatus.GRANTED,
+            platform="macOS",
+            detail="Granted",
+        ),
+    )
+    return SettingsDialog(settings or AppSettings())
+
+
+def test_settings_dialog_lists_both_checkpoints(monkeypatch):
+    from transcriber.models import MODEL_SPECS
+
+    dialog = _ai_free_dialog(monkeypatch)
+    labels = [dialog._model_combo.itemText(i) for i in range(dialog._model_combo.count())]
+    assert any("Nano" in label and "450M" in label for label in labels)
+    assert any("Cohere Transcribe 2 —" in label and "2B" in label for label in labels)
+    assert labels[-1].startswith("Custom")
+
+    for spec in MODEL_SPECS:
+        assert dialog._model_combo.findData(spec.repo_id) >= 0
+    dialog.close()
+
+
+def test_choosing_the_full_model_is_saved_and_reloads(monkeypatch):
+    from transcriber.models import MODEL_BY_KEY
+
+    full = MODEL_BY_KEY["full"]
+    dialog = _ai_free_dialog(monkeypatch)
+    dialog._model_combo.setCurrentIndex(dialog._model_combo.findData(full.repo_id))
+    assert dialog._model_id_edit.isEnabled() is False
+    assert "4.3 GB" in dialog._model_note.text()
+
+    saved: list[AppSettings] = []
+    dialog.settings_saved.connect(saved.append)
+    dialog._on_save()
+    assert saved and saved[0].model_id == full.repo_id
+    dialog.close()
+
+
+def test_custom_model_id_is_used_verbatim(monkeypatch):
+    dialog = _ai_free_dialog(monkeypatch)
+    custom_index = dialog._model_combo.findData(settings_dialog_sentinel())
+    dialog._model_combo.setCurrentIndex(custom_index)
+    assert dialog._model_id_edit.isEnabled() is True
+    dialog._model_id_edit.setText("someone/cohere-transcribe-2.0-ft")
+
+    saved: list[AppSettings] = []
+    dialog.settings_saved.connect(saved.append)
+    dialog._on_save()
+    assert saved and saved[0].model_id == "someone/cohere-transcribe-2.0-ft"
+    dialog.close()
+
+
+def test_empty_custom_model_id_blocks_the_save(monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    dialog = _ai_free_dialog(monkeypatch)
+    dialog._model_combo.setCurrentIndex(dialog._model_combo.findData(settings_dialog_sentinel()))
+    dialog._model_id_edit.setText("")
+
+    warnings: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[1])))
+    saved: list[AppSettings] = []
+    dialog.settings_saved.connect(saved.append)
+    dialog._on_save()
+    assert warnings == ["Speech Model Missing"]
+    assert saved == []
+    dialog.close()
+
+
+def test_saved_model_is_preselected_after_reopening(monkeypatch):
+    from transcriber.models import MODEL_BY_KEY
+
+    settings = AppSettings(model_id=MODEL_BY_KEY["full"].repo_id)
+    dialog = _ai_free_dialog(monkeypatch, settings)
+    assert dialog._selected_model_id() == MODEL_BY_KEY["full"].repo_id
+    assert dialog._model_id_edit.isEnabled() is False
+
+    # A key ("full") or an unknown id from a hand-edited settings.json also load.
+    dialog.close()
+    keyed = _ai_free_dialog(monkeypatch, AppSettings(model_id="nano"))
+    assert keyed._selected_model_id() == MODEL_BY_KEY["nano"].repo_id
+    keyed.close()
+
+    unknown = _ai_free_dialog(monkeypatch, AppSettings(model_id="someone/other-asr"))
+    assert unknown._selected_model_id() == "someone/other-asr"
+    assert unknown._model_id_edit.isEnabled() is True
+    unknown.close()
+
+
+def settings_dialog_sentinel() -> str:
+    from transcriber.ui.settings_dialog import CUSTOM_MODEL_SENTINEL
+
+    return CUSTOM_MODEL_SENTINEL

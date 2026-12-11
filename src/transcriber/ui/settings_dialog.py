@@ -57,6 +57,7 @@ from ..permissions import (
     request_accessibility_permission,
     request_microphone_permission,
 )
+from ..models import MODEL_SPECS, get_model_spec
 from ..postprocess import (
     DEFAULT_SYSTEM_PROMPT,
     PROVIDER_PRESETS,
@@ -75,6 +76,16 @@ from ..updater import (
     check as check_for_update,
 )
 from .styles import APP_STYLESHEET
+
+
+CUSTOM_MODEL_SENTINEL = "__custom__"
+
+
+def _muted_label(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setObjectName("MutedLabel")
+    return label
 
 
 def _resolve_ctl_command() -> str:
@@ -206,8 +217,35 @@ class SettingsDialog(QDialog):
         mic_form.addRow("Input Level:", self._mic_meter)
         layout.addWidget(mic_group)
 
-        model_group = QGroupBox("Cohere Transcribe 2 Nano & Text Injection")
+        model_group = QGroupBox("Speech Model, Language & Text Injection")
         model_form = QFormLayout(model_group)
+
+        self._model_combo = QComboBox()
+        for spec in MODEL_SPECS:
+            self._model_combo.addItem(
+                f"{spec.label} — {spec.params} params, {spec.download_gb:g} GB", spec.repo_id
+            )
+        self._model_combo.addItem("Custom Hugging Face model id…", CUSTOM_MODEL_SENTINEL)
+        self._model_combo.currentIndexChanged.connect(self._on_model_selected)
+        model_form.addRow("Speech model:", self._model_combo)
+
+        self._model_id_edit = QLineEdit()
+        self._model_id_edit.setPlaceholderText("org/model on Hugging Face, e.g. CohereLabs/cohere-transcribe-2.0")
+        self._model_id_edit.setEnabled(False)
+        self._model_id_edit.textChanged.connect(self._refresh_model_note)
+        model_form.addRow("Model id:", self._model_id_edit)
+
+        self._model_note = QLabel("")
+        self._model_note.setWordWrap(True)
+        self._model_note.setObjectName("MutedLabel")
+        model_form.addRow("", self._model_note)
+        model_form.addRow(
+            "",
+            _muted_label(
+                "Saved per machine in settings.json, so a desktop can run the full model "
+                "while a laptop keeps Nano."
+            ),
+        )
 
         self._lang_combo = QComboBox()
         for code, label in SUPPORTED_LANGUAGES.items():
@@ -333,6 +371,33 @@ class SettingsDialog(QDialog):
         self._launcher_status.setText(f"Shortcut created: {path}")
         QMessageBox.information(self, "Application Shortcut", f"Shortcut created:\n{path}")
 
+    def _on_model_selected(self, _index: int) -> None:
+        repo_id = str(self._model_combo.currentData() or "")
+        custom = repo_id == CUSTOM_MODEL_SENTINEL
+        self._model_id_edit.setEnabled(custom)
+        if not custom:
+            self._model_id_edit.setText(repo_id)
+        self._refresh_model_note()
+
+    def _refresh_model_note(self, *_args: object) -> None:
+        if not hasattr(self, "_model_note"):
+            return
+        spec = get_model_spec(self._selected_model_id())
+        if spec is None:
+            typed = self._model_id_edit.text().strip()
+            self._model_note.setText(
+                f"Custom id: {typed or 'nothing typed yet'}. The app loads it as-is and downloads it "
+                "on the first dictation; it must be a Cohere Transcribe 2 compatible checkpoint."
+            )
+            return
+        self._model_note.setText(f"{spec.note} Best for: {spec.best_for}.")
+
+    def _selected_model_id(self) -> str:
+        repo_id = str(self._model_combo.currentData() or "")
+        if repo_id == CUSTOM_MODEL_SENTINEL:
+            return self._model_id_edit.text().strip()
+        return repo_id
+
     # -----------------------------------------------------------------------
     # Updates (pull the git checkout this copy was installed from)
     # -----------------------------------------------------------------------
@@ -413,7 +478,7 @@ class SettingsDialog(QDialog):
         layout.setSpacing(10)
 
         hint = QLabel(
-            "Define manual overrides that replace text returned by Cohere Transcribe 2 Nano. "
+            "Define manual overrides that replace text returned by the speech model. "
             "Use \\n in the Replace With column to insert line breaks."
         )
         hint.setWordWrap(True)
@@ -887,6 +952,7 @@ class SettingsDialog(QDialog):
 
     def _load_into_widgets(self) -> None:
         self._populate_microphones()
+        self._load_model_into_widgets()
         self._select_combo_data(self._lang_combo, self._settings.language)
         self._select_combo_data(self._transcript_mode_combo, self._settings.transcript_mode)
         self._select_combo_data(self._device_combo, self._settings.device)
@@ -904,6 +970,24 @@ class SettingsDialog(QDialog):
         self._populate_rules_table(self._settings.replacements)
         self._load_postprocess_into_widgets()
         self.refresh_permissions_view()
+
+    def _load_model_into_widgets(self) -> None:
+        # Accept a saved repo id, a saved key ("nano"/"full"), or a custom id.
+        saved = (self._settings.model_id or "").strip()
+        spec = get_model_spec(saved)
+        saved = spec.repo_id if spec is not None else saved
+
+        self._model_combo.blockSignals(True)
+        index = self._model_combo.findData(saved)
+        custom = index < 0
+        if custom:
+            index = self._model_combo.findData(CUSTOM_MODEL_SENTINEL)
+        self._model_combo.setCurrentIndex(max(0, index))
+        self._model_combo.blockSignals(False)
+
+        self._model_id_edit.setText(saved)
+        self._model_id_edit.setEnabled(custom)
+        self._refresh_model_note()
 
     def _populate_microphones(self) -> None:
         current = self._mic_combo.currentData() if self._mic_combo.count() > 0 else self._settings.microphone_name
@@ -1144,7 +1228,18 @@ class SettingsDialog(QDialog):
             self._tabs.setCurrentIndex(2)
             return
 
+        model_id = self._selected_model_id()
+        if not model_id:
+            QMessageBox.warning(
+                self,
+                "Speech Model Missing",
+                "Choose a speech model, or type a Hugging Face model id for 'Custom'.",
+            )
+            self._tabs.setCurrentIndex(0)
+            return
+
         updated = copy.deepcopy(self._settings)
+        updated.model_id = model_id
         updated.microphone_name = str(self._mic_combo.currentData() or "")
         updated.language = str(self._lang_combo.currentData() or "en")
         updated.transcript_mode = str(self._transcript_mode_combo.currentData() or "clean")

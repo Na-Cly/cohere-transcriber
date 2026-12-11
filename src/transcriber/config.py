@@ -149,6 +149,9 @@ class AppSettings:
     replacements: list[ReplacementRule] = field(default_factory=default_replacement_rules)
 
     def validate(self) -> None:
+        if not (self.model_id or "").strip():
+            self.model_id = DEFAULT_MODEL_ID
+        self.model_id = self.model_id.strip()
         if self.language not in SUPPORTED_LANGUAGES:
             self.language = "en"
         if self.transcript_mode not in ("clean", "verbatim"):

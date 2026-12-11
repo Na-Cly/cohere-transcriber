@@ -1,8 +1,9 @@
-"""Prove that the app downloads and runs Cohere Transcribe 2 Nano, with no token.
+"""Prove that the app downloads and runs a Cohere Transcribe 2 checkpoint, with no token.
 
 Usage, from the repository root, inside the virtual environment:
 
-    python scripts/verify_model.py                download if needed, load, transcribe
+    python scripts/verify_model.py                Nano: download if needed, load, transcribe
+    python scripts/verify_model.py --model full    the full 2B model instead of Nano
     python scripts/verify_model.py --offline      load from the cache only, no network
     python scripts/verify_model.py --download     download only, do not load the model
 
@@ -22,8 +23,11 @@ import sys
 import time
 from pathlib import Path
 
-MODEL_ID = "CohereLabs/cohere-transcribe-2.0-nano"
+DEFAULT_MODEL_ID = "CohereLabs/cohere-transcribe-2.0-nano"
 SAMPLE = "tests/audio/en_us-1671__row_000110.wav"
+
+# Set from --model in main(); every helper below reads it.
+MODEL_ID = DEFAULT_MODEL_ID
 
 
 def stage(number: int, text: str) -> None:
@@ -47,7 +51,7 @@ def show_cache() -> None:
     folder = cache_dir()
     print(f"       cache root : {folder}")
     if not folder.is_dir():
-        print("       state      : empty, the next stage downloads 912 MB")
+        print(f"       state      : empty, the next stage downloads {download_size_text()}")
         return
 
     ref = folder / "refs" / "main"
@@ -68,6 +72,17 @@ def show_cache() -> None:
                 if size > 1_000_000 or path.suffix in {".json", ".wav"}:
                     print(f"       {human(size):>9}  {path.relative_to(snapshot)}")
     print(f"       total      : {files} files, {human(total)}")
+
+
+def download_size_text() -> str:
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from transcriber.models import get_model_spec
+
+        spec = get_model_spec(MODEL_ID)
+    except Exception:
+        spec = None
+    return f"about {spec.download_gb:g} GB" if spec is not None else "the weights"
 
 
 def download_only() -> None:
@@ -129,11 +144,34 @@ def load_and_transcribe() -> None:
     print(f"       text       : {str(text).strip()!r}")
 
 
+def resolve_model(value: str) -> str:
+    """Accept nano, full, or a Hugging Face id (the app's own resolution table)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from transcriber.models import get_model_spec
+
+        spec = get_model_spec(value)
+        if spec is not None:
+            return spec.repo_id
+    except Exception:
+        pass
+    return value
+
+
 def main() -> int:
+    global MODEL_ID
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="use the cache only, no network")
     parser.add_argument("--download", action="store_true", help="download only, do not load")
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL_ID,
+        metavar="ID",
+        help="nano (default), full, or any compatible Hugging Face model id",
+    )
     args = parser.parse_args()
+    MODEL_ID = resolve_model(args.model)
 
     if args.offline:
         os.environ["HF_HUB_OFFLINE"] = "1"
