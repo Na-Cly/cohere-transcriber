@@ -68,6 +68,29 @@ QComboBox::drop-down {
     width: 24px;
 }
 
+/* The popup is a separate top-level window, so it does not inherit the combo's rules.
+   Left unstyled it keeps the platform palette: a light panel with whitish item text. */
+QComboBox QAbstractItemView {
+    background-color: #161922;
+    color: #EEF2F8;
+    border: 1px solid #2A3040;
+    outline: none;
+    selection-background-color: #2E6BFF;
+    selection-color: #FFFFFF;
+}
+
+/* Unstyled items and selection also fall back to the platform palette, which on a
+   light-palette platform means black text on a gray highlight. */
+QTableWidget::item {
+    color: #EEF2F8;
+    padding: 3px;
+}
+
+QTableWidget::item:selected {
+    background-color: #223152;
+    color: #FFFFFF;
+}
+
 QPushButton {
     background-color: #222838;
     color: #E6EAF2;
